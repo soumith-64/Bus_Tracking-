@@ -6,6 +6,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { execSync } = require('node:child_process');
 
 process.env.HOSTNAME = process.env.HOSTNAME || '0.0.0.0';
 process.env.PORT = process.env.PORT || '3000';
@@ -16,12 +17,15 @@ const candidates = [
   path.join(__dirname, 'apps', 'web', '.next', 'standalone', 'apps', 'web', 'server.js'),
 ];
 
-const target = candidates.find((p) => fs.existsSync(p));
+let target = candidates.find((p) => fs.existsSync(p));
 if (!target) {
-  console.error(
-    'Next.js standalone server not found. Run `npm run build` first. Checked:\n' +
-      candidates.join('\n')
-  );
+  console.log('Standalone build not found on boot — running build:hostinger...');
+  execSync('npm run build:hostinger', { cwd: __dirname, stdio: 'inherit' });
+  target = candidates.find((p) => fs.existsSync(p));
+}
+
+if (!target) {
+  console.error('Next.js standalone server could not be built. Checked:\n' + candidates.join('\n'));
   process.exit(1);
 }
 
