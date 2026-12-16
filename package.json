@@ -1,0 +1,30 @@
+{
+  "name": "smart-college-bus-tracking",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Smart College Bus Tracking System by Team Winter Warriors",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "functions"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=apps/web",
+    "dev:local": "bash scripts/dev-local.sh",
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=packages/ui && npm run build --workspace=apps/web && npm run build --workspace=functions",
+    "build:hostinger": "npm run build --workspace=packages/shared && npm run build --workspace=packages/ui && npm run build --workspace=apps/web && node scripts/package-hostinger.mjs",
+    "lint": "npm run lint --workspace=apps/web && npm run lint --workspace=functions",
+    "typecheck": "npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=packages/ui && npm run typecheck --workspace=apps/web && npm run typecheck --workspace=functions",
+    "design-audit": "node scripts/design-audit.mjs",
+    "test:unit": "vitest run",
+    "test:rules": "npm run test:rules --workspace=functions",
+    "test:e2e": "playwright test",
+    "seed": "node infra/seed.mjs",
+    "check:all": "npm run design-audit && npm run typecheck && npm run lint && npm run test:unit && npm run build"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

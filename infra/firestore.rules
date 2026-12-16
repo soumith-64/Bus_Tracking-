@@ -1,0 +1,974 @@
+rules_version = '2';
+
+// ===============================================================
+// Smart College Bus Tracking System — Cloud Firestore Security Rules
+// Team Winter Warriors
+// ===============================================================
+//
+// Assumed Data Model
+// ===============================================================
+//
+// Roles & Claims:
+//   - Primary authority: Firebase Auth custom claims
+//       request.auth.token.role in ['student', 'parent', 'driver', 'admin']
+//       request.auth.token.linkedRouteId (string, optional for parents)
+//       request.auth.token.routeId (string, optional for drivers/students)
+//   - Fallback authority: /users/{uid} document
+//       role: string in ['student', 'parent', 'driver', 'admin']
+//       routeId: string (immutable for parents on self-update; represents linkedRouteId)
+//
+// Collection: buses/{busId}
+//   Required fields:
+//     - code: string (1..32) — short bus identifier (e.g., "BUS-01")
+//     - plateNumber OR registrationNumber: string (1..32) — vehicle plate
+//     - capacity: int (1..120) — seating capacity
+//     - routeId OR assignedRouteId: string (1..64) | null — assigned route ID
+//     - isDemo: bool — flags seeded demo records
+//   Optional fields:
+//     - id: string (1..64)
+//     - driverId / assignedDriverId: string (1..128) | null
+//     - active: bool
+//     - status: string in ['active', 'idle', 'maintenance', 'inactive', 'breakdown']
+//     - model: string (1..80)
+//     - notes: string (0..500)
+//     - createdAt: timestamp | epoch ms int (immutable once set)
+//     - updatedAt: timestamp | epoch ms int
+//
+// Collection: stops/{stopId}
+//   Required fields:
+//     - name: string (1..120) — stop display name
+//     - (lat & lng) OR location.{lat, lng}: numbers within [-90..90], [-180..180]
+//   Optional fields:
+//     - id: string (1..64)
+//     - nameTa: string (1..160) — Tamil localized stop name
+//     - routeIds: list (0..50 strings) — route IDs serving this stop
+//     - landmark: string (0..200)
+//     - order / sequence: int (0..200)
+//     - geofenceRadiusM: number (10..2000)
+//     - scheduledTime: string (1..32)
+//     - isCampus: bool
+//     - isDemo: bool
+//     - createdAt: timestamp | epoch ms int (immutable once set)
+//     - updatedAt: timestamp | epoch ms int
+//
+// Collection: routes/{routeId}
+//   Required fields:
+//     - name: string (1..120) — route display name
+//   Optional fields:
+//     - id: string (1..64)
+//     - code: string (1..32)
+//     - nameTa: string (1..160)
+//     - description: string (0..500)
+//     - stopIds: list (0..100 strings)
+//     - stops: list (0..100 stop objects)
+//     - busId / assignedBusId: string (1..64) | null
+//     - driverId / assignedDriverId: string (1..128) | null
+//     - startTime / endTime: string (1..32)
+//     - schedule: string (0..200) | map (<=20 keys) | list (<=50 items)
+//     - direction: string (1..32)
+//     - polyline: string (0..20000) | list (<=1000 points)
+//     - distanceKm / totalDistanceKm: number (0..500)
+//     - historicalSpeedKmh: number (1..120)
+//     - estimatedDurationMin: number (0..600)
+//     - active: bool
+//     - isDemo: bool
+//     - createdAt: timestamp | epoch ms int (immutable once set)
+//     - updatedAt: timestamp | epoch ms int
+//
+// Collection: drivers/{driverId}  [CONTAINS PII — restricted to admin & self]
+//   Required fields:
+//     - uid: string (1..128) — Firebase Auth UID of the driver
+//     - name: string (1..120) — driver full name
+//   Optional fields:
+//     - id: string (1..64)
+//     - phone: string (5..32)
+//     - email: string (valid email, <=254)
+//     - licenseNumber: string (1..64)
+//     - employeeId: string (1..64)
+//     - busId / assignedBusId: string (1..64) | null
+//     - routeId / assignedRouteId: string (1..64) | null
+//     - active: bool
+//     - isDemo: bool
+//     - createdAt: timestamp | epoch ms int (immutable once set)
+//     - updatedAt: timestamp | epoch ms int
+//
+// Collection: trips/{tripId}
+//   Required fields:
+//     - routeId: string (1..64, immutable for drivers)
+//     - busId: string (1..64, immutable for drivers)
+//     - driverId: string (1..128, immutable for drivers; == auth.uid on driver create)
+//     - status: string in ['scheduled', 'active', 'paused', 'delayed', 'arrived', 'breakdown', 'ended']
+//     - startedAt: timestamp | epoch ms int | null (immutable for drivers)
+//   Optional fields:
+//     - id: string (1..64)
+//     - direction: string (1..32)
+//     - endedAt / updatedAt / lastLocationAt: timestamp | epoch ms int | null
+//     - delayMinutes / activeDelayMinutes: int (0..360)
+//     - delayReason / activeDelayReason / activeDelayNote / breakdownReason: string (0..300) | null
+//     - delayReports: list (0..50)
+//     - currentStopIndex / lastPassedStopIndex / nextStopIndex: int (-1..200)
+//     - nextStopId: string (1..64) | null
+//     - completedStopIds: list (0..200 strings)
+//     - stopEtas: list (0..100)
+//     - etaByStop: map (<=100 entries)
+//     - currentLocation: map (validated coordinates/telemetry) | null
+//     - sharingLocation / reachedCollege / offRoute / isDemo: bool
+//
+// Collection: locations/{locationId}  [IMMUTABLE GPS AUDIT TRAIL — admin read only; TTL 7d]
+//   Required fields:
+//     - tripId: string (1..128) — must reference an existing active/delayed trip owned by driver
+//     - lat: number (-90..90)
+//     - lng: number (-180..180)
+//     - speedKmh: number (0..160)
+//     - ts: timestamp | epoch ms int (within [now - 24h, now + 5m] to allow offline retry)
+//     - expireAt: timestamp | epoch ms int (strictly > ts and <= ts + 8d for 7-day privacy TTL)
+//   Optional fields:
+//     - id: string (1..128)
+//     - busId: string (1..64, must match trip.busId if provided)
+//     - routeId: string (1..64, must match trip.routeId if provided)
+//     - driverId: string (1..128, must match auth.uid if provided)
+//     - heading / headingDeg: number (0..360)
+//     - accuracy / accuracyM: number (0..5000)
+//     - stationary: bool
+//     - isDemo: bool
+//
+// Collection: users/{uid}  [CONTAINS PII — restricted to owner & admin]
+//   Required fields:
+//     - role: string in ['student', 'parent', 'driver', 'admin']
+//             (self-create strictly 'student'; immutable for non-admins)
+//   Optional fields:
+//     - uid: string (must equal doc ID if present; immutable for non-admins)
+//     - email: string (valid email, <=254) | null (immutable for non-admins)
+//     - displayName / name: string (0..100)
+//     - phone: string (0..32) | null
+//     - rollNumber / department / parentInviteCode: string (0..64) | null
+//     - routeId: string (0..64) | null (immutable for 'parent' role on self-update)
+//     - stopId: string (0..64) | null
+//     - linkedStudentUid / linkedStudentId: string (1..128) | null (immutable for non-admins)
+//     - fcmTokens: list (0..20 tokens)
+//     - locale: string in ['en', 'ta']
+//     - alertPrefs / notifications: map (<=12 keys; typed toggles/thresholds)
+//     - isDemo: bool (immutable for non-admins)
+//     - createdAt: timestamp | epoch ms int (immutable once set)
+//     - updatedAt: timestamp | epoch ms int
+//
+// Collection: parentLinks/{code}
+//   Required fields:
+//     - studentUid: string (1..128; == auth.uid on student create; immutable for students)
+//     - parentUid: string (1..128) | null (must be null on student create; set via Admin SDK)
+//     - active: bool (must be true on student create; students may only transition true -> false)
+//   Optional fields:
+//     - code: string (4..64; must match doc ID if present)
+//     - routeId / stopId: string (1..64)
+//     - studentName: string (0..120)
+//     - createdAt / expiresAt / redeemedAt / revokedAt / updatedAt: timestamp | epoch ms int | null
+//     - isDemo: bool
+//
+// Collection: notices/{noticeId}
+//   Required fields:
+//     - title: string (1..160)
+//     - routeId: string (1..64; 'all' or specific routeId) | null (null = broadcast)
+//     - body OR message: string (1..2000)
+//   Optional fields:
+//     - id: string (1..64)
+//     - body / message / bodyTa: string (1..2000)
+//     - titleTa: string (1..200)
+//     - severity: string in ['info', 'warning', 'alert', 'urgent', 'delay', 'breakdown']
+//     - type: string in ['info', 'delay', 'breakdown', 'schedule', 'general', 'emergency']
+//     - createdBy: string (1..128)
+//     - createdByName: string (1..120)
+//     - active / isDemo: bool
+//     - createdAt / updatedAt / expiresAt: timestamp | epoch ms int | null
+//
+// Collection: notificationsLog/{logId}  [SERVER-ONLY WRITES — admin read only]
+//   Written exclusively by Cloud Functions / Admin SDK.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Authentication & Role Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasValidClaimRole() {
+      return isAuthenticated()
+        && ('role' in request.auth.token)
+        && request.auth.token.role is string
+        && request.auth.token.role in ['student', 'parent', 'driver', 'admin'];
+    }
+
+    function hasUserDoc() {
+      return isAuthenticated() && exists(userDocPath());
+    }
+
+    function userRole() {
+      return hasValidClaimRole()
+        ? request.auth.token.role
+        : (hasUserDoc()
+            && ('role' in get(userDocPath()).data)
+            && get(userDocPath()).data.role is string
+            ? get(userDocPath()).data.role
+            : '');
+    }
+
+    function isAdmin() {
+      return userRole() == 'admin';
+    }
+
+    function isDriver() {
+      return userRole() == 'driver';
+    }
+
+    function isStudent() {
+      return userRole() == 'student';
+    }
+
+    function isParent() {
+      return userRole() == 'parent';
+    }
+
+    function hasClaimLinkedRouteId() {
+      return isAuthenticated()
+        && ('linkedRouteId' in request.auth.token)
+        && request.auth.token.linkedRouteId is string
+        && request.auth.token.linkedRouteId.size() > 0;
+    }
+
+    // Resolves a parent's linked route ID from Auth custom claims first,
+    // falling back to /users/{uid}.routeId (immutable for parents on self-update).
+    function parentLinkedRouteId() {
+      return hasClaimLinkedRouteId()
+        ? request.auth.token.linkedRouteId
+        : (hasUserDoc()
+            && ('routeId' in get(userDocPath()).data)
+            && get(userDocPath()).data.routeId is string
+            && get(userDocPath()).data.routeId.size() > 0
+            ? get(userDocPath()).data.routeId
+            : '');
+    }
+
+    function hasClaimRouteId() {
+      return isAuthenticated()
+        && ('routeId' in request.auth.token)
+        && request.auth.token.routeId is string
+        && request.auth.token.routeId.size() > 0;
+    }
+
+    function userRouteId() {
+      return hasClaimRouteId()
+        ? request.auth.token.routeId
+        : (hasUserDoc()
+            && ('routeId' in get(userDocPath()).data)
+            && get(userDocPath()).data.routeId is string
+            && get(userDocPath()).data.routeId.size() > 0
+            ? get(userDocPath()).data.routeId
+            : '');
+    }
+
+    // ===============================================================
+    // Generic Validation Helper Functions
+    // ===============================================================
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data)
+        || request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data)
+        || (('uid' in resource.data) && request.resource.data.uid == resource.data.uid);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isBoundedString(data[field], minLen, maxLen);
+    }
+
+    function isOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || isBoundedString(data[field], minLen, maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidTimeValue(val) {
+      return val is timestamp
+        || (val is int && val >= 1577836800000 && val <= 4102444800000);
+    }
+
+    function isOptionalTime(data, field) {
+      return !(field in data) || isValidTimeValue(data[field]);
+    }
+
+    function isOptionalNullableTime(data, field) {
+      return !(field in data) || data[field] == null || isValidTimeValue(data[field]);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 254
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidLatLng(lat, lng) {
+      return lat is number && lat >= -90 && lat <= 90
+        && lng is number && lng >= -180 && lng <= 180;
+    }
+
+    function isValidGeoPointMap(point) {
+      return point is map
+        && point.keys().hasAll(['lat', 'lng'])
+        && point.keys().hasOnly(['lat', 'lng'])
+        && isValidLatLng(point.lat, point.lng);
+    }
+
+    function isValidStringList(val, maxSize, maxItemLen) {
+      return val is list
+        && val.size() <= maxSize
+        && (val.size() == 0
+            || (val[0] is string && val[0].size() >= 1 && val[0].size() <= maxItemLen));
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function immutableCreatedAt() {
+      return !('createdAt' in resource.data)
+        || (('createdAt' in request.resource.data)
+            && request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidBus(data) {
+      return data.keys().hasAll(['code', 'capacity', 'isDemo'])
+        && (('plateNumber' in data) || ('registrationNumber' in data))
+        && (('routeId' in data) || ('assignedRouteId' in data))
+        && data.keys().hasOnly([
+          'id', 'code', 'plateNumber', 'registrationNumber',
+          'capacity', 'routeId', 'assignedRouteId',
+          'driverId', 'assignedDriverId', 'isDemo',
+          'active', 'status', 'model', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.code, 32)
+        && isOptionalString(data, 'plateNumber', 1, 32)
+        && isOptionalString(data, 'registrationNumber', 1, 32)
+        && data.capacity is int && data.capacity > 0 && data.capacity <= 120
+        && isOptionalString(data, 'routeId', 1, 64)
+        && isOptionalNullableString(data, 'assignedRouteId', 1, 64)
+        && data.isDemo is bool
+        && isOptionalString(data, 'id', 1, 64)
+        && isOptionalNullableString(data, 'driverId', 1, 128)
+        && isOptionalNullableString(data, 'assignedDriverId', 1, 128)
+        && isOptionalBool(data, 'active')
+        && (!('status' in data)
+            || (data.status is string
+                && data.status in ['active', 'idle', 'maintenance', 'inactive', 'breakdown']))
+        && isOptionalString(data, 'model', 1, 80)
+        && isOptionalString(data, 'notes', 0, 500)
+        && isOptionalTime(data, 'createdAt')
+        && isOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidStop(data) {
+      return data.keys().hasAll(['name'])
+        && ((('lat' in data) && ('lng' in data)) || ('location' in data))
+        && data.keys().hasOnly([
+          'id', 'name', 'nameTa', 'lat', 'lng', 'location',
+          'routeIds', 'landmark', 'order', 'sequence',
+          'geofenceRadiusM', 'scheduledTime', 'isCampus',
+          'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.name, 120)
+        && (!('lat' in data) || !('lng' in data) || isValidLatLng(data.lat, data.lng))
+        && (('lat' in data) == ('lng' in data))
+        && (!('location' in data) || isValidGeoPointMap(data.location))
+        && (!('routeIds' in data) || isValidStringList(data.routeIds, 50, 64))
+        && isOptionalString(data, 'id', 1, 64)
+        && isOptionalString(data, 'nameTa', 1, 160)
+        && isOptionalString(data, 'landmark', 0, 200)
+        && (!('order' in data) || (data.order is int && data.order >= 0 && data.order <= 200))
+        && (!('sequence' in data)
+            || (data.sequence is int && data.sequence >= 0 && data.sequence <= 200))
+        && (!('geofenceRadiusM' in data)
+            || (data.geofenceRadiusM is number
+                && data.geofenceRadiusM >= 10
+                && data.geofenceRadiusM <= 2000))
+        && isOptionalString(data, 'scheduledTime', 1, 32)
+        && isOptionalBool(data, 'isCampus')
+        && isOptionalBool(data, 'isDemo')
+        && isOptionalTime(data, 'createdAt')
+        && isOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidRoute(data) {
+      return data.keys().hasAll(['name'])
+        && data.keys().hasOnly([
+          'id', 'code', 'name', 'nameTa', 'description',
+          'stopIds', 'stops', 'busId', 'assignedBusId',
+          'driverId', 'assignedDriverId',
+          'startTime', 'endTime', 'schedule', 'direction',
+          'polyline', 'distanceKm', 'totalDistanceKm',
+          'historicalSpeedKmh', 'estimatedDurationMin',
+          'active', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.name, 120)
+        && isOptionalString(data, 'id', 1, 64)
+        && isOptionalString(data, 'code', 1, 32)
+        && isOptionalString(data, 'nameTa', 1, 160)
+        && isOptionalString(data, 'description', 0, 500)
+        && (!('stopIds' in data) || isValidStringList(data.stopIds, 100, 64))
+        && (!('stops' in data) || (data.stops is list && data.stops.size() <= 100))
+        && isOptionalNullableString(data, 'busId', 1, 64)
+        && isOptionalNullableString(data, 'assignedBusId', 1, 64)
+        && isOptionalNullableString(data, 'driverId', 1, 128)
+        && isOptionalNullableString(data, 'assignedDriverId', 1, 128)
+        && isOptionalString(data, 'startTime', 1, 32)
+        && isOptionalString(data, 'endTime', 1, 32)
+        && (!('schedule' in data)
+            || isBoundedString(data.schedule, 0, 200)
+            || (data.schedule is map && data.schedule.size() <= 20)
+            || (data.schedule is list && data.schedule.size() <= 50))
+        && isOptionalString(data, 'direction', 1, 32)
+        && (!('polyline' in data)
+            || isBoundedString(data.polyline, 0, 20000)
+            || (data.polyline is list && data.polyline.size() <= 1000))
+        && (!('distanceKm' in data)
+            || (data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 500))
+        && (!('totalDistanceKm' in data)
+            || (data.totalDistanceKm is number
+                && data.totalDistanceKm >= 0
+                && data.totalDistanceKm <= 500))
+        && (!('historicalSpeedKmh' in data)
+            || (data.historicalSpeedKmh is number
+                && data.historicalSpeedKmh >= 1
+                && data.historicalSpeedKmh <= 120))
+        && (!('estimatedDurationMin' in data)
+            || (data.estimatedDurationMin is number
+                && data.estimatedDurationMin >= 0
+                && data.estimatedDurationMin <= 600))
+        && isOptionalBool(data, 'active')
+        && isOptionalBool(data, 'isDemo')
+        && isOptionalTime(data, 'createdAt')
+        && isOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll(['uid', 'name'])
+        && data.keys().hasOnly([
+          'id', 'uid', 'name', 'phone', 'email',
+          'licenseNumber', 'employeeId',
+          'busId', 'assignedBusId', 'routeId', 'assignedRouteId',
+          'active', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.uid, 128)
+        && isNonEmptyString(data.name, 120)
+        && isOptionalString(data, 'id', 1, 64)
+        && isOptionalString(data, 'phone', 5, 32)
+        && (!('email' in data) || isValidEmail(data.email))
+        && isOptionalString(data, 'licenseNumber', 1, 64)
+        && isOptionalString(data, 'employeeId', 1, 64)
+        && isOptionalNullableString(data, 'busId', 1, 64)
+        && isOptionalNullableString(data, 'assignedBusId', 1, 64)
+        && isOptionalNullableString(data, 'routeId', 1, 64)
+        && isOptionalNullableString(data, 'assignedRouteId', 1, 64)
+        && isOptionalBool(data, 'active')
+        && isOptionalBool(data, 'isDemo')
+        && isOptionalTime(data, 'createdAt')
+        && isOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidCurrentLocation(loc) {
+      return loc == null
+        || (loc is map
+            && loc.keys().hasAll(['lat', 'lng'])
+            && loc.keys().hasOnly([
+              'id', 'tripId', 'busId', 'routeId', 'driverId',
+              'lat', 'lng', 'speedKmh', 'heading', 'headingDeg',
+              'accuracy', 'accuracyM', 'ts', 'expireAt',
+              'updatedAt', 'stationary'
+            ])
+            && isValidLatLng(loc.lat, loc.lng)
+            && isOptionalString(loc, 'id', 1, 128)
+            && isOptionalString(loc, 'tripId', 1, 128)
+            && isOptionalString(loc, 'busId', 1, 64)
+            && isOptionalString(loc, 'routeId', 1, 64)
+            && isOptionalString(loc, 'driverId', 1, 128)
+            && (!('speedKmh' in loc)
+                || (loc.speedKmh is number && loc.speedKmh >= 0 && loc.speedKmh <= 160))
+            && (!('heading' in loc)
+                || (loc.heading is number && loc.heading >= 0 && loc.heading <= 360))
+            && (!('headingDeg' in loc)
+                || (loc.headingDeg is number && loc.headingDeg >= 0 && loc.headingDeg <= 360))
+            && (!('accuracy' in loc)
+                || (loc.accuracy is number && loc.accuracy >= 0 && loc.accuracy <= 5000))
+            && (!('accuracyM' in loc)
+                || (loc.accuracyM is number && loc.accuracyM >= 0 && loc.accuracyM <= 5000))
+            && isOptionalTime(loc, 'ts')
+            && isOptionalTime(loc, 'expireAt')
+            && isOptionalTime(loc, 'updatedAt')
+            && isOptionalBool(loc, 'stationary'));
+    }
+
+    function isValidTrip(data) {
+      return data.keys().hasAll(['routeId', 'busId', 'driverId', 'status', 'startedAt'])
+        && data.keys().hasOnly([
+          'id', 'routeId', 'busId', 'driverId', 'status',
+          'direction', 'startedAt', 'endedAt', 'updatedAt',
+          'delayMinutes', 'delayReason', 'breakdownReason',
+          'activeDelayMinutes', 'activeDelayReason', 'activeDelayNote',
+          'delayReports', 'currentStopIndex', 'lastPassedStopIndex',
+          'nextStopIndex', 'nextStopId', 'completedStopIds',
+          'stopEtas', 'etaByStop', 'currentLocation', 'lastLocationAt',
+          'sharingLocation', 'reachedCollege', 'offRoute', 'isDemo'
+        ])
+        && isNonEmptyString(data.routeId, 64)
+        && isNonEmptyString(data.busId, 64)
+        && isNonEmptyString(data.driverId, 128)
+        && data.status is string
+        && data.status in ['scheduled', 'active', 'paused', 'delayed', 'arrived', 'breakdown', 'ended']
+        && (data.startedAt == null || isValidTimeValue(data.startedAt))
+        && isOptionalString(data, 'id', 1, 64)
+        && isOptionalString(data, 'direction', 1, 32)
+        && isOptionalNullableTime(data, 'endedAt')
+        && isOptionalTime(data, 'updatedAt')
+        && (!('delayMinutes' in data)
+            || (data.delayMinutes is int && data.delayMinutes >= 0 && data.delayMinutes <= 360))
+        && (!('activeDelayMinutes' in data)
+            || (data.activeDelayMinutes is int
+                && data.activeDelayMinutes >= 0
+                && data.activeDelayMinutes <= 360))
+        && isOptionalNullableString(data, 'delayReason', 0, 300)
+        && isOptionalNullableString(data, 'activeDelayReason', 0, 64)
+        && isOptionalNullableString(data, 'activeDelayNote', 0, 300)
+        && isOptionalNullableString(data, 'breakdownReason', 0, 300)
+        && (!('delayReports' in data)
+            || (data.delayReports is list && data.delayReports.size() <= 50))
+        && (!('currentStopIndex' in data)
+            || (data.currentStopIndex is int
+                && data.currentStopIndex >= -1
+                && data.currentStopIndex <= 200))
+        && (!('lastPassedStopIndex' in data)
+            || (data.lastPassedStopIndex is int
+                && data.lastPassedStopIndex >= -1
+                && data.lastPassedStopIndex <= 200))
+        && (!('nextStopIndex' in data)
+            || (data.nextStopIndex is int
+                && data.nextStopIndex >= 0
+                && data.nextStopIndex <= 200))
+        && isOptionalNullableString(data, 'nextStopId', 1, 64)
+        && (!('completedStopIds' in data) || isValidStringList(data.completedStopIds, 200, 64))
+        && (!('stopEtas' in data) || (data.stopEtas is list && data.stopEtas.size() <= 100))
+        && (!('etaByStop' in data) || (data.etaByStop is map && data.etaByStop.size() <= 100))
+        && (!('currentLocation' in data) || isValidCurrentLocation(data.currentLocation))
+        && isOptionalNullableTime(data, 'lastLocationAt')
+        && isOptionalBool(data, 'sharingLocation')
+        && isOptionalBool(data, 'reachedCollege')
+        && isOptionalBool(data, 'offRoute')
+        && isOptionalBool(data, 'isDemo');
+    }
+
+    function isValidLocationWindow(ts, expireAt) {
+      return (ts is timestamp
+              && expireAt is timestamp
+              && ts >= request.time - duration.value(24, 'h')
+              && ts <= request.time + duration.value(5, 'm')
+              && expireAt > ts
+              && expireAt <= ts + duration.value(8, 'd'))
+        || (ts is int
+            && expireAt is int
+            && ts >= request.time.toMillis() - 86400000
+            && ts <= request.time.toMillis() + 300000
+            && expireAt > ts
+            && expireAt <= ts + 691200000);
+    }
+
+    function isValidLocation(data) {
+      return data.keys().hasAll(['tripId', 'lat', 'lng', 'speedKmh', 'ts', 'expireAt'])
+        && data.keys().hasOnly([
+          'id', 'tripId', 'busId', 'routeId', 'driverId',
+          'lat', 'lng', 'speedKmh', 'heading', 'headingDeg',
+          'accuracy', 'accuracyM', 'stationary', 'ts', 'expireAt', 'isDemo'
+        ])
+        && isOptionalString(data, 'id', 1, 128)
+        && isNonEmptyString(data.tripId, 128)
+        && isValidLatLng(data.lat, data.lng)
+        && data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 160
+        && isValidLocationWindow(data.ts, data.expireAt)
+        && isOptionalString(data, 'busId', 1, 64)
+        && isOptionalString(data, 'routeId', 1, 64)
+        && isOptionalString(data, 'driverId', 1, 128)
+        && (!('heading' in data)
+            || (data.heading is number && data.heading >= 0 && data.heading <= 360))
+        && (!('headingDeg' in data)
+            || (data.headingDeg is number && data.headingDeg >= 0 && data.headingDeg <= 360))
+        && (!('accuracy' in data)
+            || (data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 5000))
+        && (!('accuracyM' in data)
+            || (data.accuracyM is number && data.accuracyM >= 0 && data.accuracyM <= 5000))
+        && isOptionalBool(data, 'stationary')
+        && isOptionalBool(data, 'isDemo');
+    }
+
+    function canDriverLogLocationForTrip(data) {
+      let tripPath = /databases/$(database)/documents/trips/$(data.tripId);
+      return exists(tripPath)
+        && get(tripPath).data.driverId == request.auth.uid
+        && get(tripPath).data.status in ['active', 'delayed']
+        && (!('driverId' in data) || data.driverId == request.auth.uid)
+        && (!('busId' in data) || data.busId == get(tripPath).data.busId)
+        && (!('routeId' in data) || data.routeId == get(tripPath).data.routeId);
+    }
+
+    function isValidAlertPrefs(prefs) {
+      return prefs is map
+        && prefs.size() <= 12
+        && prefs.keys().hasOnly([
+          'enabled', 'busNearStop', 'delayAlerts', 'breakdownAlerts',
+          'tripStarted', 'tripEnded', 'noticeAlerts',
+          'approaching10m', 'delayOver10m', 'routeChange', 'reachedCollege',
+          'leadMinutes', 'distanceMeters', 'pushEnabled', 'quietHours'
+        ])
+        && isOptionalBool(prefs, 'enabled')
+        && isOptionalBool(prefs, 'busNearStop')
+        && isOptionalBool(prefs, 'delayAlerts')
+        && isOptionalBool(prefs, 'breakdownAlerts')
+        && isOptionalBool(prefs, 'tripStarted')
+        && isOptionalBool(prefs, 'tripEnded')
+        && isOptionalBool(prefs, 'noticeAlerts')
+        && isOptionalBool(prefs, 'approaching10m')
+        && isOptionalBool(prefs, 'delayOver10m')
+        && isOptionalBool(prefs, 'routeChange')
+        && isOptionalBool(prefs, 'reachedCollege')
+        && isOptionalBool(prefs, 'pushEnabled')
+        && (!('leadMinutes' in prefs)
+            || (prefs.leadMinutes is int && prefs.leadMinutes >= 1 && prefs.leadMinutes <= 60))
+        && (!('distanceMeters' in prefs)
+            || (prefs.distanceMeters is int
+                && prefs.distanceMeters >= 100
+                && prefs.distanceMeters <= 5000))
+        && (!('quietHours' in prefs)
+            || (prefs.quietHours is map && prefs.quietHours.size() <= 4));
+    }
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll(['role'])
+        && data.keys().hasOnly([
+          'uid', 'role', 'email', 'displayName', 'name', 'phone',
+          'rollNumber', 'department', 'parentInviteCode',
+          'routeId', 'stopId', 'linkedStudentUid', 'linkedStudentId',
+          'fcmTokens', 'locale', 'alertPrefs', 'notifications',
+          'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && data.role is string
+        && data.role in ['student', 'parent', 'driver', 'admin']
+        && (!('uid' in data) || (data.uid is string && data.uid == uid))
+        && (!('email' in data) || data.email == null || isValidEmail(data.email))
+        && isOptionalString(data, 'displayName', 0, 100)
+        && isOptionalString(data, 'name', 0, 100)
+        && isOptionalNullableString(data, 'phone', 0, 32)
+        && isOptionalNullableString(data, 'rollNumber', 0, 64)
+        && isOptionalNullableString(data, 'department', 0, 80)
+        && isOptionalNullableString(data, 'parentInviteCode', 0, 64)
+        && isOptionalNullableString(data, 'routeId', 0, 64)
+        && isOptionalNullableString(data, 'stopId', 0, 64)
+        && isOptionalNullableString(data, 'linkedStudentUid', 1, 128)
+        && isOptionalNullableString(data, 'linkedStudentId', 1, 128)
+        && (!('fcmTokens' in data) || isValidStringList(data.fcmTokens, 20, 512))
+        && (!('locale' in data) || (data.locale is string && data.locale in ['en', 'ta']))
+        && (!('alertPrefs' in data) || isValidAlertPrefs(data.alertPrefs))
+        && (!('notifications' in data) || isValidAlertPrefs(data.notifications))
+        && isOptionalBool(data, 'isDemo')
+        && isOptionalTime(data, 'createdAt')
+        && isOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidParentLink(data, code) {
+      return code.size() >= 4 && code.size() <= 64
+        && data.keys().hasAll(['studentUid', 'parentUid', 'active'])
+        && data.keys().hasOnly([
+          'code', 'studentUid', 'parentUid', 'active',
+          'routeId', 'stopId', 'studentName', 'isDemo',
+          'createdAt', 'expiresAt', 'redeemedAt', 'revokedAt', 'updatedAt'
+        ])
+        && (!('code' in data) || (data.code is string && data.code == code))
+        && isNonEmptyString(data.studentUid, 128)
+        && (data.parentUid == null || isNonEmptyString(data.parentUid, 128))
+        && data.active is bool
+        && isOptionalString(data, 'routeId', 1, 64)
+        && isOptionalString(data, 'stopId', 1, 64)
+        && isOptionalString(data, 'studentName', 0, 120)
+        && isOptionalBool(data, 'isDemo')
+        && isOptionalTime(data, 'createdAt')
+        && isOptionalTime(data, 'expiresAt')
+        && isOptionalNullableTime(data, 'redeemedAt')
+        && isOptionalNullableTime(data, 'revokedAt')
+        && isOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidNotice(data) {
+      return data.keys().hasAll(['title', 'routeId'])
+        && (('body' in data) || ('message' in data))
+        && data.keys().hasOnly([
+          'id', 'title', 'titleTa', 'body', 'bodyTa', 'message',
+          'routeId', 'severity', 'type', 'createdBy', 'createdByName',
+          'active', 'isDemo', 'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && isNonEmptyString(data.title, 160)
+        && (data.routeId == null || isNonEmptyString(data.routeId, 64))
+        && isOptionalString(data, 'id', 1, 64)
+        && isOptionalString(data, 'titleTa', 1, 200)
+        && isOptionalString(data, 'body', 1, 2000)
+        && isOptionalString(data, 'bodyTa', 1, 2000)
+        && isOptionalString(data, 'message', 1, 2000)
+        && (!('severity' in data)
+            || (data.severity is string
+                && data.severity in ['info', 'warning', 'alert', 'urgent', 'delay', 'breakdown']))
+        && (!('type' in data)
+            || (data.type is string
+                && data.type in ['info', 'delay', 'breakdown', 'schedule', 'general', 'emergency']))
+        && isOptionalString(data, 'createdBy', 1, 128)
+        && isOptionalString(data, 'createdByName', 1, 120)
+        && isOptionalBool(data, 'active')
+        && isOptionalBool(data, 'isDemo')
+        && isOptionalTime(data, 'createdAt')
+        && isOptionalTime(data, 'updatedAt')
+        && isOptionalNullableTime(data, 'expiresAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Buses
+    match /buses/{busId} {
+      allow read: if isAdmin()
+        || isStudent()
+        || isDriver()
+        || (isParent()
+            && parentLinkedRouteId() != ''
+            && (('routeId' in resource.data && resource.data.routeId == parentLinkedRouteId())
+                || ('assignedRouteId' in resource.data
+                    && resource.data.assignedRouteId == parentLinkedRouteId())));
+
+      allow create: if isAdmin() && isValidBus(request.resource.data);
+      allow update: if isAdmin()
+        && isValidBus(request.resource.data)
+        && immutableCreatedAt();
+      allow delete: if isAdmin();
+    }
+
+    // 2. Stops
+    match /stops/{stopId} {
+      allow read: if isAdmin()
+        || isStudent()
+        || isDriver()
+        || (isParent()
+            && parentLinkedRouteId() != ''
+            && parentLinkedRouteId() in resource.data.routeIds);
+
+      allow create: if isAdmin() && isValidStop(request.resource.data);
+      allow update: if isAdmin()
+        && isValidStop(request.resource.data)
+        && immutableCreatedAt();
+      allow delete: if isAdmin();
+    }
+
+    // 3. Routes
+    match /routes/{routeId} {
+      allow read: if isAdmin()
+        || isStudent()
+        || isDriver()
+        || (isParent()
+            && parentLinkedRouteId() != ''
+            && routeId == parentLinkedRouteId());
+
+      allow create: if isAdmin() && isValidRoute(request.resource.data);
+      allow update: if isAdmin()
+        && isValidRoute(request.resource.data)
+        && immutableCreatedAt();
+      allow delete: if isAdmin();
+    }
+
+    // 4. Drivers (PII-protected: admin or self only)
+    match /drivers/{driverId} {
+      allow read: if isAdmin()
+        || (isDriver() && resource.data.uid == request.auth.uid);
+
+      allow create: if isAdmin() && isValidDriver(request.resource.data);
+      allow update: if isAdmin()
+        && isValidDriver(request.resource.data)
+        && immutableCreatedAt();
+      allow delete: if isAdmin();
+    }
+
+    // 5. Trips
+    match /trips/{tripId} {
+      allow read: if isAdmin()
+        || isStudent()
+        || (isDriver()
+            && (resource.data.driverId == request.auth.uid
+                || (userRouteId() != '' && resource.data.routeId == userRouteId())))
+        || (isParent()
+            && parentLinkedRouteId() != ''
+            && resource.data.routeId == parentLinkedRouteId());
+
+      allow create: if isValidTrip(request.resource.data)
+        && (isAdmin()
+            || (isDriver()
+                && request.resource.data.driverId == request.auth.uid
+                && request.resource.data.status == 'active'
+                && request.resource.data.startedAt != null));
+
+      allow update: if isValidTrip(request.resource.data)
+        && (isAdmin()
+            || (isDriver()
+                && resource.data.driverId == request.auth.uid
+                && resource.data.status != 'ended'
+                && request.resource.data.status in [
+                  'active', 'paused', 'delayed', 'arrived', 'breakdown', 'ended'
+                ]
+                && areImmutableFieldsUnchanged([
+                  'driverId', 'busId', 'routeId', 'startedAt', 'isDemo'
+                ])));
+
+      allow delete: if isAdmin();
+    }
+
+    // 6. Locations (immutable GPS audit trail; 7-day privacy TTL; admin read only)
+    match /locations/{locationId} {
+      allow read: if isAdmin();
+
+      allow create: if isDriver()
+        && isValidLocation(request.resource.data)
+        && canDriverLogLocationForTrip(request.resource.data);
+
+      allow update, delete: if false;
+    }
+
+    // 7. Users (PII-protected: owner or admin only; strict anti-escalation)
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      allow create: if isValidUser(request.resource.data, uid)
+        && (isAdmin()
+            || (isOwner(uid)
+                && uidUnchanged()
+                && request.resource.data.role == 'student'
+                && (!('linkedStudentUid' in request.resource.data)
+                    || request.resource.data.linkedStudentUid == null)
+                && (!('linkedStudentId' in request.resource.data)
+                    || request.resource.data.linkedStudentId == null)));
+
+      allow update: if isValidUser(request.resource.data, uid)
+        && immutableCreatedAt()
+        && (isAdmin()
+            || (isOwner(uid)
+                && uidNotModified()
+                && request.resource.data.role == resource.data.role
+                && areImmutableFieldsUnchanged([
+                  'role', 'linkedStudentUid', 'linkedStudentId',
+                  'uid', 'email', 'createdAt', 'isDemo'
+                ])
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'displayName', 'name', 'routeId', 'stopId',
+                  'fcmTokens', 'locale', 'alertPrefs', 'notifications',
+                  'updatedAt'
+                ])
+                // Prevent parents from mutating their fallback linked routeId
+                && (resource.data.role != 'parent'
+                    || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['routeId']))));
+
+      allow delete: if isAdmin();
+    }
+
+    // 8. Parent Links (student-generated invite codes; parent redemption via Admin SDK)
+    match /parentLinks/{code} {
+      allow read: if isAdmin()
+        || (isAuthenticated()
+            && (resource.data.studentUid == request.auth.uid
+                || resource.data.parentUid == request.auth.uid));
+
+      allow create: if isValidParentLink(request.resource.data, code)
+        && (isAdmin()
+            || (isStudent()
+                && request.resource.data.studentUid == request.auth.uid
+                && request.resource.data.parentUid == null
+                && request.resource.data.active == true
+                && (!('redeemedAt' in request.resource.data)
+                    || request.resource.data.redeemedAt == null)
+                && (!('revokedAt' in request.resource.data)
+                    || request.resource.data.revokedAt == null)));
+
+      allow update: if isValidParentLink(request.resource.data, code)
+        && immutableCreatedAt()
+        && (isAdmin()
+            || (isAuthenticated()
+                && resource.data.studentUid == request.auth.uid
+                && resource.data.active == true
+                && request.resource.data.active == false
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'active', 'revokedAt', 'updatedAt'
+                ])));
+
+      allow delete: if isAdmin()
+        || (isAuthenticated() && resource.data.studentUid == request.auth.uid);
+    }
+
+    // 9. Notices
+    match /notices/{noticeId} {
+      allow read: if isAdmin()
+        || isStudent()
+        || isDriver()
+        || (isParent()
+            && (resource.data.routeId == 'all'
+                || resource.data.routeId == null
+                || (parentLinkedRouteId() != ''
+                    && resource.data.routeId == parentLinkedRouteId())));
+
+      allow create: if isAdmin() && isValidNotice(request.resource.data);
+      allow update: if isAdmin()
+        && isValidNotice(request.resource.data)
+        && immutableCreatedAt();
+      allow delete: if isAdmin();
+    }
+
+    // 10. Notifications Log (server Admin SDK writes only; admin read only)
+    match /notificationsLog/{logId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // 11. Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

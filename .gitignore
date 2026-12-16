@@ -1,0 +1,16 @@
+node_modules/
+.next/
+dist/
+dist-hostinger/
+coverage/
+playwright-report/
+test-results/
+.env
+.env.local
+.env.*.local
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/
+*.tsbuildinfo
+.DS_Store

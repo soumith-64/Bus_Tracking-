@@ -1,0 +1,195 @@
+/* Smart College Bus Tracking — "College Bus on the Road" Design Tokens */
+
+:root {
+  /* Primary */
+  --color-amber-bus: #F2B01E;
+  --color-amber-bus-hover: #D99B12;
+  --color-amber-bus-soft: #FEF6E1;
+
+  /* Ink & Road */
+  --color-charcoal: #1F2328;
+  --color-asphalt: #2A2E35;
+  --color-asphalt-deep: #181B20;
+  --color-road-white: #FFFFFF;
+  --color-ink: #1F2328;
+  --color-ink-muted: #57606A;
+
+  /* Surfaces (Light) */
+  --color-surface: #FFFFFF;
+  --color-surface-elevated: #FFFFFF;
+  --color-warm-grey: #F6F5F2;
+  --color-border-warm: #E4E2DD;
+  --bg-canvas: #F6F5F2;
+  --bg-surface: #FFFFFF;
+  --ink-primary: #1F2328;
+  --ink-muted: #57606A;
+  --border-subtle: #E4E2DD;
+
+  /* Status ONLY (never decoration) */
+  --color-status-ontime: #2E7D4F;
+  --color-status-ontime-soft: #E9F4EE;
+  --color-status-delayed: #C2410C;
+  --color-status-delayed-soft: #FDF0EA;
+  --color-status-alert: #B42318;
+  --color-status-alert-soft: #FCECEB;
+
+  /* Typography & Shape */
+  --font-display: var(--font-space-grotesk), 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-inter), 'Inter', system-ui, -apple-system, sans-serif;
+  --radius-card: 12px;
+  --radius-control: 10px;
+  --ease-bus: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark {
+  --color-surface: #181B20;
+  --color-surface-elevated: #2A2E35;
+  --color-warm-grey: #20242B;
+  --color-border-warm: #3A3F47;
+  --color-ink: #F6F5F2;
+  --color-ink-muted: #A6ADB6;
+  --bg-canvas: #181B20;
+  --bg-surface: #2A2E35;
+  --ink-primary: #F6F5F2;
+  --ink-muted: #A6ADB6;
+  --border-subtle: #3A3F47;
+  --color-amber-bus-soft: #332A14;
+  --color-status-ontime-soft: #1B3025;
+  --color-status-delayed-soft: #362016;
+  --color-status-alert-soft: #351918;
+}
+
+/* Base focus & tabular numerals */
+.tabular-eta {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--color-amber-bus);
+  outline-offset: 2px;
+}
+
+/* GPU-accelerated road keyframes */
+@keyframes bus-road-dashes {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-28px);
+  }
+}
+
+@keyframes bus-wheel-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bus-pulse-ring {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.bus-road-dash-track {
+  animation: bus-road-dashes 0.7s linear infinite;
+  will-change: transform;
+}
+
+.bus-wheel-rotate {
+  animation: bus-wheel-spin 0.65s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.bus-live-pulse {
+  animation: bus-pulse-ring 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Monochrome warm-grey / charcoal Leaflet map theme — ZERO blue tint */
+.bus-map-container {
+  background-color: var(--color-warm-grey);
+  font-family: var(--font-body);
+}
+
+.bus-map-container .leaflet-tile-pane {
+  filter: grayscale(100%) sepia(8%) contrast(96%);
+}
+
+.dark .bus-map-container .leaflet-tile-pane {
+  filter: grayscale(100%) invert(92%) contrast(90%);
+}
+
+.bus-map-container .leaflet-container {
+  background-color: var(--color-warm-grey);
+  font-family: var(--font-body);
+}
+
+.bus-map-container .leaflet-container a {
+  color: var(--color-charcoal);
+}
+
+.dark .bus-map-container .leaflet-container a {
+  color: var(--color-amber-bus);
+}
+
+.bus-map-container .leaflet-control-attribution {
+  background-color: rgba(255, 255, 255, 0.9);
+  color: #57606A;
+  font-size: 10px;
+}
+
+.dark .bus-map-container .leaflet-control-attribution {
+  background-color: rgba(24, 27, 32, 0.92);
+  color: #A6ADB6;
+}
+
+.bus-map-container .leaflet-popup-content-wrapper {
+  background-color: var(--color-surface-elevated);
+  color: var(--color-ink);
+  border: 1px solid var(--color-border-warm);
+  border-radius: var(--radius-control);
+  box-shadow: 0 4px 12px rgba(31, 35, 40, 0.14);
+}
+
+.bus-map-container .leaflet-popup-tip {
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-warm);
+}
+
+.bus-map-container .leaflet-bar a {
+  background-color: var(--color-surface-elevated);
+  color: var(--color-ink);
+  border-bottom: 1px solid var(--color-border-warm);
+}
+
+.bus-map-container .leaflet-bar a:hover {
+  background-color: var(--color-amber-bus-soft);
+  color: var(--color-charcoal);
+}
+
+.bus-marker-icon {
+  background: transparent;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bus-road-dash-track,
+  .bus-wheel-rotate,
+  .bus-live-pulse {
+    animation: none !important;
+  }
+}

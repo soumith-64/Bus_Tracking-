@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import 'leaflet/dist/leaflet.css';
+@import '../../../packages/ui/src/tokens/theme.css';
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-space-grotesk), system-ui, sans-serif;
+  }
+}
+
+/* Muted warm-grey / charcoal map styling — ZERO blue water or road hues */
+.bus-map-tiles-light .leaflet-tile-pane {
+  filter: grayscale(100%) sepia(10%) contrast(96%) brightness(102%);
+}
+
+.dark .bus-map-tiles-light .leaflet-tile-pane,
+.bus-map-tiles-dark .leaflet-tile-pane {
+  filter: grayscale(100%) invert(90%) contrast(92%) brightness(92%);
+}
+
+.leaflet-container {
+  background-color: var(--bg-canvas) !important;
+  font-family: var(--font-inter), system-ui, sans-serif !important;
+}
+
+.leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.85) !important;
+  color: #57606A !important;
+  font-size: 10px !important;
+}
+
+.dark .leaflet-control-attribution {
+  background: rgba(24, 27, 32, 0.88) !important;
+  color: #C9C5BC !important;
+}
+
+.leaflet-control-attribution a {
+  color: #1F2328 !important;
+  text-decoration: underline;
+}
+
+.dark .leaflet-control-attribution a {
+  color: #F2B01E !important;
+}

@@ -1,0 +1,32 @@
+{
+  "name": "@bus-track/functions",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud Functions for Smart College Bus Tracking (ETA engine, FCM alerts, parent invite links, 7-day GPS retention cleanup)",
+  "type": "module",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src test --max-warnings=0",
+    "test": "vitest run",
+    "test:rules": "vitest run -t \"Firestore Security Rules\""
+  },
+  "dependencies": {
+    "@bus-track/shared": "*",
+    "firebase-admin": "^13.2.0",
+    "firebase-functions": "^6.3.2",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "@types/node": "^22.15.3",
+    "eslint": "^9.26.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.32.1",
+    "vitest": "^3.1.1"
+  }
+}
