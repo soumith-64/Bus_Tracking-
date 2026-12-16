@@ -2,16 +2,25 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   BarChart3,
+  GraduationCap,
+  LogOut,
   MapPin,
   Megaphone,
   Radio,
-  RotateCcw,
+  Trash2,
   Users,
 } from 'lucide-react';
-import type { BusRoute, NoticeSeverity } from '@bus-track/shared';
+import type {
+  Bus,
+  BusRoute,
+  DriverProfile,
+  NoticeSeverity,
+  StudentBusAllocation,
+} from '@bus-track/shared';
 import {
   AppFooter,
   Brand,
@@ -24,12 +33,13 @@ import { FleetLiveSection } from './FleetLiveSection';
 import { NoticesSection } from './NoticesSection';
 import { ReportsSection } from './ReportsSection';
 import { RoutesStopsSection } from './RoutesStopsSection';
+import { StudentAllocationsSection } from './StudentAllocationsSection';
 import type { AdminTabId } from './types';
 
 const COLLEGE_NAME =
-  process.env.NEXT_PUBLIC_COLLEGE_NAME || 'PSG College of Technology · Anna Engineering College';
+  process.env.NEXT_PUBLIC_COLLEGE_NAME || 'PSG College of Technology (PSGiTech)';
 const TRANSPORT_EMAIL =
-  process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_EMAIL || 'transport@annaeng.edu.in';
+  process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_EMAIL || 'transport@psgitech.ac.in';
 const TRANSPORT_PHONE =
   process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_PHONE || '+91 44 2235 8400';
 
@@ -43,8 +53,9 @@ interface AdminTabDef {
 const ADMIN_TABS: AdminTabDef[] = [
   { id: 'fleet', label: 'Fleet Live', shortLabel: 'Fleet', icon: Radio },
   { id: 'routes', label: 'Routes & Stops', shortLabel: 'Routes', icon: MapPin },
-  { id: 'notices', label: 'Notices', shortLabel: 'Notices', icon: Megaphone },
   { id: 'assignments', label: 'Buses & Drivers', shortLabel: 'Buses', icon: Users },
+  { id: 'students', label: 'Students & Requests', shortLabel: 'Students', icon: GraduationCap },
+  { id: 'notices', label: 'Notices', shortLabel: 'Notices', icon: Megaphone },
   { id: 'reports', label: 'Reports', shortLabel: 'Reports', icon: BarChart3 },
 ];
 
@@ -57,18 +68,18 @@ const NAV_LINKS = [
 ] as const;
 
 export function AdminPortal() {
-  const { state, store, ready, isDemoMode, currentUser, pushToast } = useBusData();
+  const router = useRouter();
+  const {
+    state,
+    store,
+    ready,
+    currentUser,
+    session,
+    userLocation,
+    signOut,
+    pushToast,
+  } = useBusData();
   const [activeTab, setActiveTab] = useState<AdminTabId>('fleet');
-
-  const hasDemoData = useMemo(
-    () =>
-      isDemoMode ||
-      state.routes.some((r) => r.isDemo) ||
-      state.buses.some((b) => b.isDemo) ||
-      state.trips.some((t) => t.isDemo) ||
-      state.analytics.some((a) => a.isDemo),
-    [isDemoMode, state.analytics, state.buses, state.routes, state.trips]
-  );
 
   const activeTripsCount = useMemo(
     () =>
@@ -76,6 +87,11 @@ export function AdminPortal() {
         (t) => t.status === 'active' || t.status === 'delayed'
       ).length,
     [state.trips]
+  );
+
+  const pendingRequestsCount = useMemo(
+    () => state.busChangeRequests.filter((r) => r.status === 'pending').length,
+    [state.busChangeRequests]
   );
 
   const busCodeById = useMemo(() => {
@@ -86,24 +102,20 @@ export function AdminPortal() {
     return map;
   }, [state.buses]);
 
-  const handleResetDemo = () => {
-    store.resetDemoData();
-    pushToast({
-      title: 'Demo data reset',
-      body: 'Restored 3 seeded routes, 15 stops, and 3 buses for Anna Engineering College.',
-      severity: 'info',
-    });
+  const adminIdentity = session?.email ?? currentUser?.email ?? 'admin@psgitech.ac.in';
+
+  const handleLogout = () => {
+    signOut();
+    router.replace('/');
   };
 
-  const handleAdvanceDemoBus = (tripId: string) => {
-    const updated = store.advanceDemoBus(tripId, 450);
-    if (updated) {
-      pushToast({
-        title: 'Demo GPS stepped forward',
-        body: 'Updated bus location and recomputed live stop ETAs.',
-        severity: 'info',
-      });
-    }
+  const handleClearAllData = () => {
+    store.clearAllData();
+    pushToast({
+      title: 'All data cleared',
+      body: 'Ready to add real routes, buses, drivers, and student allocations.',
+      severity: 'info',
+    });
   };
 
   const handleBroadcastNotice = (input: {
@@ -120,7 +132,7 @@ export function AdminPortal() {
         routeId: input.routeId,
       },
       {
-        uid: currentUser?.uid ?? 'uid-admin-1',
+        uid: currentUser?.uid ?? 'uid-admin',
         name: currentUser?.name ?? 'Transport Office',
       }
     );
@@ -130,7 +142,7 @@ export function AdminPortal() {
       : 'All Routes';
 
     pushToast({
-      title: 'Notice broadcast sent',
+      title: 'Notice sent',
       body: `Published "${input.title}" to ${routeName}.`,
       severity: input.severity,
     });
@@ -140,7 +152,7 @@ export function AdminPortal() {
     store.deleteNotice(noticeId);
     pushToast({
       title: 'Notice removed',
-      body: 'The notice is no longer displayed in student and parent feeds.',
+      body: 'Notice deleted.',
       severity: 'info',
     });
   };
@@ -148,8 +160,53 @@ export function AdminPortal() {
   const handleUpsertRoute = (route: BusRoute, summaryMessage: string) => {
     store.upsertRoute(route);
     pushToast({
-      title: 'Route updated',
+      title: 'Route saved',
       body: summaryMessage,
+      severity: 'info',
+    });
+  };
+
+  const handleDeleteRoute = (routeId: string, routeName: string) => {
+    store.deleteRoute(routeId);
+    pushToast({
+      title: 'Route deleted',
+      body: `${routeName} removed.`,
+      severity: 'info',
+    });
+  };
+
+  const handleUpsertBus = (bus: Bus) => {
+    store.upsertBus(bus);
+    pushToast({
+      title: 'Bus saved',
+      body: `${bus.code} (${bus.registrationNumber}) added.`,
+      severity: 'info',
+    });
+  };
+
+  const handleDeleteBus = (busId: string, busCode: string) => {
+    store.deleteBus(busId);
+    pushToast({
+      title: 'Bus removed',
+      body: `${busCode} deleted.`,
+      severity: 'info',
+    });
+  };
+
+  const handleUpsertDriver = (driver: DriverProfile) => {
+    store.upsertDriver(driver);
+    pushToast({
+      title: 'Driver saved',
+      body: `${driver.name} (${driver.email}) saved.`,
+      severity: 'info',
+    });
+  };
+
+  const handleDeleteDriver = (driverId: string, driverName: string) => {
+    store.deleteDriver(driverId);
+    pushToast({
+      title: 'Driver removed',
+      body: `${driverName} deleted.`,
       severity: 'info',
     });
   };
@@ -164,7 +221,7 @@ export function AdminPortal() {
       state.routes.find((r) => r.id === routeId)?.name ?? 'Route';
     pushToast({
       title: 'Assignment saved',
-      body: `Updated bus and driver assignment for ${routeName}.`,
+      body: `Updated ${routeName}.`,
       severity: 'info',
     });
   };
@@ -173,8 +230,44 @@ export function AdminPortal() {
     store.upsertRoute(route);
     pushToast({
       title: 'Timetable updated',
-      body: `${route.name} morning departure set to ${newStartTime}.`,
+      body: `${route.name} departure set to ${newStartTime}.`,
       severity: 'info',
+    });
+  };
+
+  const handleAllocateStudent = (
+    input: Omit<StudentBusAllocation, 'allocatedAt'>
+  ) => {
+    store.allocateBusToStudent(input);
+    pushToast({
+      title: 'Bus allotted',
+      body: `${input.email} allotted to route.`,
+      severity: 'info',
+    });
+  };
+
+  const handleRemoveAllocation = (email: string) => {
+    store.removeStudentAllocation(email);
+    pushToast({
+      title: 'Allocation removed',
+      body: `${email} unallocated.`,
+      severity: 'info',
+    });
+  };
+
+  const handleReviewRequest = (
+    requestId: string,
+    decision: 'approved' | 'rejected',
+    adminNote?: string
+  ) => {
+    store.reviewBusChangeRequest(requestId, decision, adminIdentity, adminNote);
+    pushToast({
+      title: decision === 'approved' ? 'Request approved' : 'Request rejected',
+      body:
+        decision === 'approved'
+          ? 'Student bus allocation updated.'
+          : 'Request marked rejected.',
+      severity: decision === 'approved' ? 'info' : 'alert',
     });
   };
 
@@ -204,10 +297,16 @@ export function AdminPortal() {
   if (!ready) {
     return (
       <div className="flex min-h-[100svh] flex-col items-center justify-center bg-[#f5f8f7]">
-        <BusRoadLoader size="lg" label="Loading Transport Operations..." />
+        <BusRoadLoader size="lg" label="Loading Admin..." />
       </div>
     );
   }
+
+  const hasAnyData =
+    state.routes.length > 0 ||
+    state.buses.length > 0 ||
+    state.drivers.length > 0 ||
+    state.allocations.length > 0;
 
   return (
     <div className="flex min-h-[100svh] flex-col bg-[#f5f8f7] pb-20 text-slate-950 md:pb-0">
@@ -217,7 +316,7 @@ export function AdminPortal() {
           <div className="flex min-w-0 items-center gap-3.5">
             <Link
               href="/"
-              aria-label="Back to portal home"
+              aria-label="Back to home"
               className="icon-button shrink-0 bg-slate-100 hover:bg-slate-200/80"
             >
               <ArrowLeft size={19} aria-hidden="true" />
@@ -246,52 +345,46 @@ export function AdminPortal() {
               <span className="live-dot h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
               {activeTripsCount} live
             </span>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              data-testid="logout-btn"
+              aria-label="Sign out"
+              title="Sign out"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-rose-50 hover:text-rose-700"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
           </div>
         </div>
       </header>
 
       {/* Main Operations Content Area */}
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-7 sm:px-6 lg:px-8 lg:py-9">
-        {/* PageShell Eyebrow + Heading + Demo Data Control */}
         <div className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
-                Transport Office Operations
+                Transport Office
               </p>
               <h1 className="mt-2 text-3xl font-extrabold tracking-[-0.04em] text-slate-950 md:text-4xl">
-                Fleet Command &amp; Dispatch
+                Fleet &amp; Student Allocation
               </h1>
-              <p className="mt-1.5 text-sm leading-6 text-slate-500">
-                Smart College Bus Tracking · {COLLEGE_NAME}
-              </p>
             </div>
-          </div>
 
-          {/* Prominent Demo Data Active Banner */}
-          {hasDemoData && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[24px] border border-[#e7b343]/50 bg-[#FEF6E1] px-5 py-3.5 shadow-sm">
-              <div className="flex flex-wrap items-center gap-3">
-                <span
-                  data-testid="admin-demo-badge"
-                  className="inline-flex items-center rounded-full bg-[#6c1d45] px-3 py-1 text-xs font-extrabold tracking-wide text-[#f2c966]"
-                >
-                  Demo Data Active
-                </span>
-                <p className="text-xs font-semibold text-slate-800 sm:text-sm">
-                  Seeded dataset loaded: 3 routes, 15 stops, 3 buses — {COLLEGE_NAME}.
-                </p>
-              </div>
+            {hasAnyData && (
               <button
                 type="button"
-                onClick={handleResetDemo}
-                className="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-slate-800"
+                onClick={handleClearAllData}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
               >
-                <RotateCcw className="h-3.5 w-3.5 text-[#f2c966]" aria-hidden="true" />
-                Reset Demo Data
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Clear all data
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Accessible Section Tabs */}
           <div
@@ -302,6 +395,13 @@ export function AdminPortal() {
             {ADMIN_TABS.map((tab, index) => {
               const Icon = tab.icon;
               const isSelected = activeTab === tab.id;
+              const badgeCount =
+                tab.id === 'students'
+                  ? pendingRequestsCount
+                  : tab.id === 'notices'
+                    ? state.notices.length
+                    : 0;
+
               return (
                 <button
                   key={tab.id}
@@ -323,7 +423,7 @@ export function AdminPortal() {
                     className={`h-4 w-4 shrink-0 ${isSelected ? 'text-[#f2c966]' : 'text-slate-400'}`}
                   />
                   <span>{tab.label}</span>
-                  {tab.id === 'notices' && state.notices.length > 0 && (
+                  {badgeCount > 0 && (
                     <span
                       className={
                         isSelected
@@ -331,7 +431,7 @@ export function AdminPortal() {
                           : 'rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-extrabold text-slate-700 tabular-eta'
                       }
                     >
-                      {state.notices.length}
+                      {badgeCount}
                     </span>
                   )}
                 </button>
@@ -353,8 +453,8 @@ export function AdminPortal() {
                 drivers={state.drivers}
                 trips={state.trips}
                 noticesCount={state.notices.length}
-                isDemo={hasDemoData}
-                onAdvanceDemoBus={handleAdvanceDemoBus}
+                userLocation={userLocation}
+                onGoToBusesTab={() => setActiveTab('assignments')}
               />
             )}
 
@@ -363,7 +463,36 @@ export function AdminPortal() {
                 routes={state.routes}
                 trips={state.trips}
                 busCodeById={busCodeById}
+                userLocation={userLocation}
                 onUpsertRoute={handleUpsertRoute}
+                onDeleteRoute={handleDeleteRoute}
+              />
+            )}
+
+            {activeTab === 'assignments' && (
+              <FleetAssignmentsSection
+                routes={state.routes}
+                buses={state.buses}
+                drivers={state.drivers}
+                onUpsertBus={handleUpsertBus}
+                onDeleteBus={handleDeleteBus}
+                onUpsertDriver={handleUpsertDriver}
+                onDeleteDriver={handleDeleteDriver}
+                onAssignBusAndDriver={handleAssignBusAndDriver}
+                onUpdateRouteDeparture={handleUpdateRouteDeparture}
+              />
+            )}
+
+            {activeTab === 'students' && (
+              <StudentAllocationsSection
+                routes={state.routes}
+                buses={state.buses}
+                allocations={state.allocations}
+                busChangeRequests={state.busChangeRequests}
+                adminIdentity={adminIdentity}
+                onAllocateStudent={handleAllocateStudent}
+                onRemoveAllocation={handleRemoveAllocation}
+                onReviewRequest={handleReviewRequest}
               />
             )}
 
@@ -376,22 +505,11 @@ export function AdminPortal() {
               />
             )}
 
-            {activeTab === 'assignments' && (
-              <FleetAssignmentsSection
-                routes={state.routes}
-                buses={state.buses}
-                drivers={state.drivers}
-                onAssignBusAndDriver={handleAssignBusAndDriver}
-                onUpdateRouteDeparture={handleUpdateRouteDeparture}
-              />
-            )}
-
             {activeTab === 'reports' && (
               <ReportsSection
                 analytics={state.analytics}
                 routes={state.routes}
                 trips={state.trips}
-                isDemo={hasDemoData}
               />
             )}
           </div>
@@ -404,12 +522,12 @@ export function AdminPortal() {
         transportContact={`${TRANSPORT_EMAIL} · ${TRANSPORT_PHONE}`}
       />
 
-      {/* Mobile Sticky Bottom Tab Bar (zero dead anchor links) */}
+      {/* Mobile Sticky Bottom Tab Bar */}
       <nav
         aria-label="Mobile admin navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 py-2 backdrop-blur-xl md:hidden"
       >
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-6 gap-1">
           {ADMIN_TABS.map((tab) => {
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
@@ -421,8 +539,8 @@ export function AdminPortal() {
                 onClick={() => setActiveTab(tab.id)}
                 className={
                   isSelected
-                    ? 'flex flex-col items-center justify-center gap-1 rounded-xl bg-slate-950 py-2 text-[11px] font-bold text-white'
-                    : 'flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'flex flex-col items-center justify-center gap-1 rounded-xl bg-slate-950 py-2 text-[10px] font-bold text-white'
+                    : 'flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900'
                 }
               >
                 <Icon

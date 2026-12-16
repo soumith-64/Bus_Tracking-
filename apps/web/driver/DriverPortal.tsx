@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { motion, useAnimate, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -13,6 +14,7 @@ import {
   Clock,
   CloudRain,
   Gauge,
+  LogOut,
   MapPinOff,
   Navigation,
   Pause,
@@ -59,9 +61,9 @@ import {
 } from './offlineQueue';
 
 const COLLEGE_NAME =
-  process.env.NEXT_PUBLIC_COLLEGE_NAME || 'PSG College of Technology · Anna Engineering College';
+  process.env.NEXT_PUBLIC_COLLEGE_NAME || 'PSG College of Technology (PSGiTech)';
 const TRANSPORT_EMAIL =
-  process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_EMAIL || 'transport@annaeng.edu.in';
+  process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_EMAIL || 'transport@psgitech.ac.in';
 const TRANSPORT_PHONE =
   process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_PHONE || '+91 44 2235 8400';
 
@@ -170,7 +172,8 @@ function formatClockTime(ts: number | null | undefined): string {
 }
 
 export function DriverPortal() {
-  const { state, store, ready, pushToast } = useBusData();
+  const router = useRouter();
+  const { state, store, ready, signOut, pushToast } = useBusData();
   const prefersReduced = useReducedMotion();
   const [engineScope, animateEngine] = useAnimate<HTMLButtonElement>();
 
@@ -816,24 +819,55 @@ export function DriverPortal() {
               />
               {isGpsSharingLive ? 'GPS Live' : 'GPS Off'}
             </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                stopTrackingLoops();
+                signOut();
+                router.replace('/');
+              }}
+              data-testid="logout-btn"
+              aria-label="Sign out"
+              title="Sign out"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-rose-50 hover:text-rose-700"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-7 sm:px-6 lg:py-10">
+        {state.routes.length === 0 || state.buses.length === 0 ? (
+          <div className="rounded-[28px] border border-slate-200 bg-white p-8 shadow-sm">
+            <EmptyGateState
+              title="No bus or route assigned yet"
+              description="Add buses, drivers, and routes in the Admin portal first."
+            />
+            <div className="mt-5 flex justify-center">
+              <Link
+                href="/admin"
+                className="rounded-2xl bg-[#6c1d45] px-5 py-3 text-sm font-bold text-white"
+              >
+                Open Admin
+              </Link>
+            </div>
+          </div>
+        ) : (
         <PageTransition className="space-y-5">
           {/* PageShell Eyebrow + Title */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
-                Driver Operations Console
+                Driver Console
               </p>
               <h1 className="mt-2 text-3xl font-extrabold tracking-[-0.04em] text-slate-950 md:text-4xl">
-                Trip &amp; Live GPS Control
+                Trip &amp; GPS Control
               </h1>
               <p className="mt-1.5 text-sm leading-6 text-slate-500">
-                {assignedBus?.code ?? 'BUS-01'} ·{' '}
-                {assignedRoute?.name ?? 'OMR IT Corridor Express'} · Stopped-operation oversized controls
+                {assignedBus?.code ?? 'Unassigned'} · {assignedRoute?.name ?? 'No route'}
               </p>
             </div>
             <StatusBadge
@@ -1517,6 +1551,7 @@ export function DriverPortal() {
 
           <PrivacyNoteBanner variant="compact" privacyHref="/privacy" />
         </PageTransition>
+        )}
       </main>
 
       <AppFooter

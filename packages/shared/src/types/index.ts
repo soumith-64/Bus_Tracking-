@@ -252,3 +252,45 @@ export interface StudentStatusSummary {
   isApproaching: boolean;
   reachedCollege: boolean;
 }
+
+export const PSG_COLLEGE_EMAIL_DOMAIN = '@psgitech.ac.in';
+
+export const PSGITECH_CAMPUS: GeoPoint = {
+  lat: 11.0655,
+  lng: 77.0928,
+};
+
+export function isPsgCollegeEmail(email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized.endsWith(PSG_COLLEGE_EMAIL_DOMAIN)) return false;
+  const localPart = normalized.slice(0, -PSG_COLLEGE_EMAIL_DOMAIN.length);
+  return /^[a-z0-9._%+-]+$/.test(localPart) && localPart.length >= 2;
+}
+
+export type BusChangeRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface StudentBusAllocation {
+  email: string;
+  studentName: string;
+  busId: string;
+  routeId: string;
+  stopId: string | null;
+  allocatedAt: number;
+  allocatedBy: string;
+}
+
+export interface BusChangeRequest {
+  id: string;
+  studentEmail: string;
+  studentName: string;
+  fromRouteId: string | null;
+  requestedRouteId: string;
+  requestedBusId: string | null;
+  travelDate: string;
+  reason: string;
+  status: BusChangeRequestStatus;
+  createdAt: number;
+  reviewedAt?: number | null;
+  reviewedBy?: string | null;
+  adminNote?: string | null;
+}

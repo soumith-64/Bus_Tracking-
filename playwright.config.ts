@@ -13,10 +13,10 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: 'npm run dev --workspace=apps/web -- --hostname 127.0.0.1 --port 3000',
+    command: 'PORT=3000 HOSTNAME=127.0.0.1 node server.js',
     url: 'http://127.0.0.1:3000',
     reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
+    timeout: 60_000,
   },
   projects: [
     {

@@ -63,7 +63,7 @@ export function NoticesSection({
       routeTarget === ''
         ? 'All Routes'
         : routes.find((r) => r.id === routeTarget)?.name ?? 'Selected route';
-    setLastSentLabel(`Broadcast sent to ${targetName}: "${trimmedTitle}"`);
+    setLastSentLabel(`Sent to ${targetName}: "${trimmedTitle}"`);
     setTitle('');
     setMessage('');
   };
@@ -73,19 +73,11 @@ export function NoticesSection({
       {/* Broadcast Form */}
       <section aria-label="Broadcast route notice" className="lg:col-span-5">
         <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="mb-5 flex items-start justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
-                Dispatch Advisory
-              </p>
-              <h2 className="mt-1 text-xl font-extrabold tracking-[-0.03em] text-slate-950">
-                Broadcast Notice to Route
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Instantly appears in Student &amp; Parent feeds for the selected corridor
-              </p>
-            </div>
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#6c1d45]/10 text-[#6c1d45]">
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+              Broadcast Notice
+            </h2>
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#6c1d45]/10 text-[#6c1d45]">
               <Megaphone className="h-5 w-5" aria-hidden="true" />
             </span>
           </div>
@@ -102,7 +94,7 @@ export function NoticesSection({
                 id="notice-route-target"
                 value={routeTarget}
                 onChange={(e) => setRouteTarget(e.target.value)}
-                className="mt-1.5 h-12 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+                className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
               >
                 <option value="">All Routes</option>
                 {routes.map((route) => (
@@ -124,7 +116,7 @@ export function NoticesSection({
                 id="notice-severity"
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value as NoticeSeverity)}
-                className="mt-1.5 h-12 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+                className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
               >
                 {SEVERITY_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -139,7 +131,7 @@ export function NoticesSection({
                 htmlFor="notice-title-input"
                 className="block text-xs font-bold text-slate-700"
               >
-                Notice title
+                Title
               </label>
               <input
                 id="notice-title-input"
@@ -148,8 +140,8 @@ export function NoticesSection({
                 maxLength={120}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Example: Gate 2 boarding change for R1 OMR"
-                className="mt-1.5 h-12 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-medium text-slate-950 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:bg-white"
+                placeholder="Departure update or route change"
+                className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-medium text-slate-950 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:bg-white"
                 required
               />
             </div>
@@ -159,7 +151,7 @@ export function NoticesSection({
                 htmlFor="notice-message-input"
                 className="block text-xs font-bold text-slate-700"
               >
-                Notice message
+                Message
               </label>
               <textarea
                 id="notice-message-input"
@@ -168,7 +160,7 @@ export function NoticesSection({
                 maxLength={500}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Share clear timing, stop, or detour details for riders and parents."
+                placeholder="Timing, stop, or detour details."
                 className="mt-1.5 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 py-3 text-sm font-medium text-slate-950 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:bg-white"
                 required
               />
@@ -195,7 +187,7 @@ export function NoticesSection({
             <button
               type="submit"
               data-testid="notice-broadcast-submit"
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-5 text-sm font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-5 text-sm font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
             >
               <Send className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
               Broadcast Notice
@@ -208,22 +200,16 @@ export function NoticesSection({
       <section aria-label="Active transport notices" className="lg:col-span-7">
         <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
           <div className="mb-5">
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
-              Live Rider Feed
-            </p>
-            <h2 className="mt-1 text-xl font-extrabold tracking-[-0.03em] text-slate-950">
+            <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
               Active Notices ({notices.length})
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Currently visible to students and parents on matching routes
-            </p>
           </div>
 
           <div className="space-y-3.5">
             {notices.length === 0 ? (
               <EmptyGateState
                 title="No active notices"
-                description="Use the form to publish a schedule update, detour, or delay advisory."
+                description="Broadcast a schedule update or detour advisory using the form."
               />
             ) : (
               notices.map((notice) => {
@@ -274,7 +260,7 @@ export function NoticesSection({
                       {notice.message}
                     </p>
                     <p className="mt-2 text-[11px] font-semibold text-slate-400">
-                      Published by {notice.createdByName}
+                      By {notice.createdByName}
                     </p>
                   </article>
                 );

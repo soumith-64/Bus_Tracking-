@@ -19,6 +19,7 @@ import {
 } from '../schemas/index.js';
 import type {
   Bus,
+  BusChangeRequest,
   BusRoute,
   DelayReport,
   DriverProfile,
@@ -28,6 +29,7 @@ import type {
   NotificationLogEntry,
   ParentLink,
   RouteAnalytics,
+  StudentBusAllocation,
   Trip,
   UserProfile,
 } from '../types/index.js';
@@ -43,8 +45,8 @@ import {
   DEMO_ROUTES,
 } from './seedData.js';
 
-export const DEMO_STORAGE_KEY = 'bus-track-demo-state-v1';
-export const DEMO_BROADCAST_CHANNEL = 'bus-track-demo-sync-v1';
+export const DEMO_STORAGE_KEY = 'psgitech-bus-state-v2';
+export const DEMO_BROADCAST_CHANNEL = 'psgitech-bus-sync-v2';
 
 export interface DemoStoreState {
   version: number;
@@ -58,6 +60,8 @@ export interface DemoStoreState {
   notifications: NotificationLogEntry[];
   users: UserProfile[];
   analytics: RouteAnalytics[];
+  allocations: StudentBusAllocation[];
+  busChangeRequests: BusChangeRequest[];
 }
 
 export type DemoStoreListener = (state: DemoStoreState) => void;
@@ -92,11 +96,35 @@ export interface DemoStore {
   upsertRoute(route: BusRoute): BusRoute;
   deleteRoute(routeId: string): void;
   upsertBus(bus: Bus): Bus;
+  deleteBus(busId: string): void;
+  upsertDriver(driver: DriverProfile): DriverProfile;
+  deleteDriver(driverId: string): void;
   assignBusAndDriver(
     routeId: string,
     busId: string | null,
     driverId: string | null
   ): void;
+  allocateBusToStudent(
+    input: Omit<StudentBusAllocation, 'allocatedAt'>
+  ): StudentBusAllocation;
+  removeStudentAllocation(email: string): void;
+  getStudentAllocation(email: string): StudentBusAllocation | null;
+  submitBusChangeRequest(input: {
+    studentEmail: string;
+    studentName: string;
+    fromRouteId: string | null;
+    requestedRouteId: string;
+    requestedBusId: string | null;
+    travelDate: string;
+    reason: string;
+  }): BusChangeRequest;
+  reviewBusChangeRequest(
+    requestId: string,
+    decision: 'approved' | 'rejected',
+    reviewedBy: string,
+    adminNote?: string
+  ): BusChangeRequest | null;
+  clearAllData(): DemoStoreState;
   verifyParentCode(rawCode: string): ParentLink | null;
   generateParentCode(
     studentUid: string,
@@ -115,9 +143,27 @@ function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+export function createEmptyAppState(nowTs = Date.now()): DemoStoreState {
+  return {
+    version: 2,
+    updatedAt: nowTs,
+    routes: [],
+    buses: [],
+    drivers: [],
+    trips: [],
+    notices: [],
+    parentLinks: [],
+    notifications: [],
+    users: [],
+    analytics: [],
+    allocations: [],
+    busChangeRequests: [],
+  };
+}
+
 export function createInitialDemoState(nowTs = Date.now()): DemoStoreState {
   return {
-    version: 1,
+    version: 2,
     updatedAt: nowTs,
     routes: deepClone(DEMO_ROUTES),
     buses: deepClone(DEMO_BUSES),
@@ -128,6 +174,8 @@ export function createInitialDemoState(nowTs = Date.now()): DemoStoreState {
     notifications: createSeedNotifications(nowTs),
     users: createSeedUsers(nowTs),
     analytics: createSeedAnalytics(nowTs),
+    allocations: [],
+    busChangeRequests: [],
   };
 }
 
@@ -161,11 +209,16 @@ function readPersistedState(storageKey: string): DemoStoreState | null {
     if (
       typeof parsed === 'object' &&
       parsed !== null &&
-      parsed.version === 1 &&
+      parsed.version === 2 &&
       Array.isArray(parsed.routes) &&
       Array.isArray(parsed.trips)
     ) {
-      return parsed as DemoStoreState;
+      return {
+        ...createEmptyAppState(),
+        ...parsed,
+        allocations: Array.isArray(parsed.allocations) ? parsed.allocations : [],
+        busChangeRequests: Array.isArray(parsed.busChangeRequests) ? parsed.busChangeRequests : [],
+      } as DemoStoreState;
     }
     return null;
   } catch {
@@ -177,11 +230,12 @@ export interface CreateDemoStoreOptions {
   storageKey?: string;
   channelName?: string;
   persist?: boolean;
+  startEmpty?: boolean;
 }
 
 /**
- * Creates a realtime demo store backed by memory + localStorage + BroadcastChannel
- * so Driver tab updates propagate to Student and Parent tabs in under 1 second.
+ * Creates a realtime store backed by memory + localStorage + BroadcastChannel
+ * so Driver and Admin updates propagate to Student and Parent tabs in under 1 second.
  */
 export function createDemoStore(
   options: CreateDemoStoreOptions = {}
@@ -189,11 +243,12 @@ export function createDemoStore(
   const storageKey = options.storageKey ?? DEMO_STORAGE_KEY;
   const channelName = options.channelName ?? DEMO_BROADCAST_CHANNEL;
   const shouldPersist = options.persist ?? true;
+  const startEmpty = options.startEmpty ?? false;
   const instanceId = createId('tab');
 
   let state: DemoStoreState =
     (shouldPersist ? readPersistedState(storageKey) : null) ??
-    createInitialDemoState();
+    (startEmpty ? createEmptyAppState() : createInitialDemoState());
 
   const listeners = new Set<DemoStoreListener>();
   let channel: BroadcastChannel | null = null;
@@ -905,6 +960,175 @@ export function createDemoStore(
       });
     },
 
+    deleteBus(busId: string): void {
+      commit({
+        ...state,
+        buses: state.buses.filter((b) => b.id !== busId),
+        routes: state.routes.map((r) =>
+          r.assignedBusId === busId ? { ...r, assignedBusId: null } : r
+        ),
+        drivers: state.drivers.map((d) =>
+          d.assignedBusId === busId ? { ...d, assignedBusId: null } : d
+        ),
+      });
+    },
+
+    upsertDriver(driver: DriverProfile): DriverProfile {
+      const exists = state.drivers.some((d) => d.id === driver.id);
+      const nextDrivers = exists
+        ? state.drivers.map((d) => (d.id === driver.id ? driver : d))
+        : [...state.drivers, driver];
+      commit({
+        ...state,
+        drivers: nextDrivers,
+      });
+      return driver;
+    },
+
+    deleteDriver(driverId: string): void {
+      commit({
+        ...state,
+        drivers: state.drivers.filter((d) => d.id !== driverId),
+        routes: state.routes.map((r) =>
+          r.assignedDriverId === driverId ? { ...r, assignedDriverId: null } : r
+        ),
+        buses: state.buses.map((b) =>
+          b.assignedDriverId === driverId ? { ...b, assignedDriverId: null } : b
+        ),
+      });
+    },
+
+    allocateBusToStudent(
+      input: Omit<StudentBusAllocation, 'allocatedAt'>
+    ): StudentBusAllocation {
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const record: StudentBusAllocation = {
+        ...input,
+        email: normalizedEmail,
+        allocatedAt: Date.now(),
+      };
+      const exists = state.allocations.some(
+        (a) => a.email.toLowerCase() === normalizedEmail
+      );
+      const nextAllocations = exists
+        ? state.allocations.map((a) =>
+            a.email.toLowerCase() === normalizedEmail ? record : a
+          )
+        : [record, ...state.allocations];
+      commit({
+        ...state,
+        allocations: nextAllocations,
+      });
+      return record;
+    },
+
+    removeStudentAllocation(email: string): void {
+      const normalizedEmail = email.trim().toLowerCase();
+      commit({
+        ...state,
+        allocations: state.allocations.filter(
+          (a) => a.email.toLowerCase() !== normalizedEmail
+        ),
+      });
+    },
+
+    getStudentAllocation(email: string): StudentBusAllocation | null {
+      const normalizedEmail = email.trim().toLowerCase();
+      return (
+        state.allocations.find((a) => a.email.toLowerCase() === normalizedEmail) ??
+        null
+      );
+    },
+
+    submitBusChangeRequest(input: {
+      studentEmail: string;
+      studentName: string;
+      fromRouteId: string | null;
+      requestedRouteId: string;
+      requestedBusId: string | null;
+      travelDate: string;
+      reason: string;
+    }): BusChangeRequest {
+      const req: BusChangeRequest = {
+        id: createId('req'),
+        studentEmail: input.studentEmail.trim().toLowerCase(),
+        studentName: input.studentName,
+        fromRouteId: input.fromRouteId,
+        requestedRouteId: input.requestedRouteId,
+        requestedBusId: input.requestedBusId,
+        travelDate: input.travelDate,
+        reason: input.reason.trim(),
+        status: 'pending',
+        createdAt: Date.now(),
+        reviewedAt: null,
+        reviewedBy: null,
+        adminNote: null,
+      };
+      commit({
+        ...state,
+        busChangeRequests: [req, ...state.busChangeRequests],
+      });
+      return req;
+    },
+
+    reviewBusChangeRequest(
+      requestId: string,
+      decision: 'approved' | 'rejected',
+      reviewedBy: string,
+      adminNote?: string
+    ): BusChangeRequest | null {
+      const target = state.busChangeRequests.find((r) => r.id === requestId);
+      if (!target) return null;
+      const updated: BusChangeRequest = {
+        ...target,
+        status: decision,
+        reviewedAt: Date.now(),
+        reviewedBy,
+        adminNote: adminNote ?? null,
+      };
+
+      let nextAllocations = state.allocations;
+      if (decision === 'approved') {
+        const requestedRoute = state.routes.find((r) => r.id === target.requestedRouteId);
+        const busId =
+          target.requestedBusId ?? requestedRoute?.assignedBusId ?? '';
+        const newAlloc: StudentBusAllocation = {
+          email: target.studentEmail,
+          studentName: target.studentName,
+          busId,
+          routeId: target.requestedRouteId,
+          stopId: requestedRoute?.stops[0]?.stopId ?? null,
+          allocatedAt: Date.now(),
+          allocatedBy: reviewedBy,
+        };
+        const exists = nextAllocations.some(
+          (a) => a.email.toLowerCase() === target.studentEmail.toLowerCase()
+        );
+        nextAllocations = exists
+          ? nextAllocations.map((a) =>
+              a.email.toLowerCase() === target.studentEmail.toLowerCase()
+                ? newAlloc
+                : a
+            )
+          : [newAlloc, ...nextAllocations];
+      }
+
+      commit({
+        ...state,
+        allocations: nextAllocations,
+        busChangeRequests: state.busChangeRequests.map((r) =>
+          r.id === requestId ? updated : r
+        ),
+      });
+      return updated;
+    },
+
+    clearAllData(): DemoStoreState {
+      const fresh = createEmptyAppState();
+      commit(fresh);
+      return state;
+    },
+
     destroy(): void {
       listeners.clear();
       if (channel) {
@@ -925,7 +1149,7 @@ let singletonStore: DemoStore | null = null;
  */
 export function getDemoStore(): DemoStore {
   if (!singletonStore) {
-    singletonStore = createDemoStore();
+    singletonStore = createDemoStore({ startEmpty: true });
   }
   return singletonStore;
 }

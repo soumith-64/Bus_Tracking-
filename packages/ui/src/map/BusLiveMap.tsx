@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
+import { Crosshair, LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
 import clsx from 'clsx';
 import type * as MapLibreNS from 'maplibre-gl';
 import { BusRoadLoader } from '../animations/BusRoadLoader';
@@ -13,6 +13,8 @@ export interface BusLiveMapProps {
   coveredPath?: LatLngPoint[];
   bus?: BusMarkerState | null;
   buses?: BusMarkerState[];
+  userLocation?: LatLngPoint | null;
+  onLocateUser?: (coords: LatLngPoint) => void;
   routeColor?: string;
   selectedStopId?: string | null;
   userStopId?: string | null;
@@ -30,7 +32,7 @@ export interface BusLiveMapProps {
   borderless?: boolean;
 }
 
-const DEFAULT_CENTER: LatLngPoint = { lat: 12.9862, lng: 80.2432 };
+const DEFAULT_CENTER: LatLngPoint = { lat: 11.0655, lng: 77.0928 };
 const ROUTE_SOURCE_ID = 'wowbus-route-source';
 const COVERED_SOURCE_ID = 'wowbus-covered-source';
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
@@ -135,12 +137,29 @@ function buildDraftPinEl(): HTMLDivElement {
   return el;
 }
 
+function buildUserLocationEl(): HTMLDivElement {
+  const el = document.createElement('div');
+  el.setAttribute('aria-label', 'Your current location');
+  el.style.position = 'relative';
+  el.style.width = '22px';
+  el.style.height = '22px';
+  el.style.display = 'grid';
+  el.style.placeItems = 'center';
+  el.innerHTML = `
+    <span style="position:absolute;inset:-8px;border-radius:9999px;background:rgba(37,99,235,0.22);"></span>
+    <span style="width:16px;height:16px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 3px 10px rgba(37,99,235,0.5);"></span>
+  `;
+  return el;
+}
+
 export function BusLiveMap({
   stops,
   routePath,
   coveredPath,
   bus,
   buses,
+  userLocation,
+  onLocateUser,
   routeColor = '#059669',
   selectedStopId,
   userStopId,
@@ -164,6 +183,9 @@ export function BusLiveMap({
   const extraBusMarkersRef = useRef<MapLibreNS.Marker[]>([]);
   const primaryBusMarkerRef = useRef<MapLibreNS.Marker | null>(null);
   const draftMarkerRef = useRef<MapLibreNS.Marker | null>(null);
+  const userMarkerRef = useRef<MapLibreNS.Marker | null>(null);
+  const [internalUserLoc, setInternalUserLoc] = useState<LatLngPoint | null>(null);
+  const effectiveUserLoc = userLocation ?? internalUserLoc;
   const busAnimRef = useRef<number | null>(null);
   const currentBusPosRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastBusMetaRef = useRef<{ isLive: boolean; busNumber?: string; routeColor: string } | null>(
@@ -255,12 +277,46 @@ export function BusLiveMap({
         (bus ? { lat: bus.lat, lng: bus.lng } : undefined) ??
         (firstStop ? { lat: firstStop.lat, lng: firstStop.lng } : DEFAULT_CENTER);
 
+      const fallbackStyle: MapLibreNS.StyleSpecification = {
+        version: 8,
+        sources: {
+          osm: {
+            type: 'raster',
+            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+            tileSize: 256,
+            attribution: '&copy; OpenStreetMap contributors',
+          },
+        },
+        layers: [
+          {
+            id: 'osm-tiles',
+            type: 'raster',
+            source: 'osm',
+          },
+        ],
+      };
+
+      let resolvedStyle: string | MapLibreNS.StyleSpecification = fallbackStyle;
+      try {
+        const res = await fetch(MAP_STYLE_URL, { signal: AbortSignal.timeout(4000) });
+        if (res.ok) {
+          resolvedStyle = (await res.json()) as MapLibreNS.StyleSpecification;
+        }
+      } catch {
+        // Offline or blocked CDN — use fallback OSM raster style without throwing console errors
+      }
+      if (disposed || !containerRef.current) return;
+
       const map = new maplibregl.Map({
         container: containerRef.current,
-        style: MAP_STYLE_URL,
+        style: resolvedStyle,
         center: [initialCenter.lng, initialCenter.lat],
         zoom,
         attributionControl: false,
+      });
+
+      map.on('error', () => {
+        // Prevent uncaught MapLibre tile/network errors when offline
       });
 
       map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
@@ -291,6 +347,8 @@ export function BusLiveMap({
       primaryBusMarkerRef.current = null;
       draftMarkerRef.current?.remove();
       draftMarkerRef.current = null;
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
       mapRef.current?.remove();
       mapRef.current = null;
       currentBusPosRef.current = null;
@@ -571,6 +629,69 @@ export function BusLiveMap({
     });
   }, [buses, isReady]);
 
+  // Render live user current-location marker
+  useEffect(() => {
+    const maplibregl = maplibreglRef.current;
+    const map = mapRef.current;
+    if (!maplibregl || !map || !isReady) return;
+
+    if (!effectiveUserLoc) {
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
+      return;
+    }
+
+    if (!userMarkerRef.current) {
+      const popup = new maplibregl.Popup({ offset: 14, closeButton: false }).setHTML(
+        '<div><strong style="font-size:12px;color:#020617;">Your current location</strong></div>',
+      );
+      userMarkerRef.current = new maplibregl.Marker({
+        element: buildUserLocationEl(),
+        anchor: 'center',
+      })
+        .setLngLat([effectiveUserLoc.lng, effectiveUserLoc.lat])
+        .setPopup(popup)
+        .addTo(map);
+    } else {
+      userMarkerRef.current.setLngLat([effectiveUserLoc.lng, effectiveUserLoc.lat]);
+    }
+  }, [effectiveUserLoc, isReady]);
+
+  const handleLocateMe = useCallback(() => {
+    const map = mapRef.current;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (effectiveUserLoc && map) {
+      map.easeTo({
+        center: [effectiveUserLoc.lng, effectiveUserLoc.lat],
+        zoom: Math.max(map.getZoom(), 15),
+        duration: reducedMotion ? 0 : 500,
+      });
+    }
+
+    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords: LatLngPoint = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          };
+          setInternalUserLoc(coords);
+          onLocateUser?.(coords);
+          map?.easeTo({
+            center: [coords.lng, coords.lat],
+            zoom: 15,
+            duration: reducedMotion ? 0 : 500,
+          });
+        },
+        () => undefined,
+        { enableHighAccuracy: true, timeout: 8000 },
+      );
+    }
+  }, [effectiveUserLoc, onLocateUser]);
+
   const handleRecenter = useCallback(() => {
     const map = mapRef.current;
     const maplibregl = maplibreglRef.current;
@@ -657,6 +778,15 @@ export function BusLiveMap({
             className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
           >
             <Minus className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={handleLocateMe}
+            aria-label="Center on my current location"
+            title="My current location"
+            className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-[#2563eb] shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
+          >
+            <Crosshair className="h-4 w-4" aria-hidden="true" />
           </button>
           {(bus || stops.length > 0) && (
             <button

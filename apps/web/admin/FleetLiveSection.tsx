@@ -7,12 +7,19 @@ import {
   Clock,
   Gauge,
   MapPin,
-  Navigation,
+  Plus,
   Radio,
   Route as RouteIcon,
   UserCheck,
 } from 'lucide-react';
-import type { Bus, BusRoute, DriverProfile, Trip } from '@bus-track/shared';
+import {
+  PSGITECH_CAMPUS,
+  type Bus,
+  type BusRoute,
+  type DriverProfile,
+  type GeoPoint,
+  type Trip,
+} from '@bus-track/shared';
 import {
   BusLiveMap,
   EmptyGateState,
@@ -33,8 +40,8 @@ export interface FleetLiveSectionProps {
   drivers: DriverProfile[];
   trips: Trip[];
   noticesCount: number;
-  isDemo: boolean;
-  onAdvanceDemoBus: (tripId: string) => void;
+  userLocation: GeoPoint | null;
+  onGoToBusesTab: () => void;
 }
 
 const ROUTE_ACCENT_COLORS = ['#059669', '#6c1d45', '#0f172a'] as const;
@@ -45,8 +52,8 @@ export function FleetLiveSection({
   drivers,
   trips,
   noticesCount,
-  isDemo,
-  onAdvanceDemoBus,
+  userLocation,
+  onGoToBusesTab,
 }: FleetLiveSectionProps) {
   const [selectedRouteId, setSelectedRouteId] = useState<string>(
     routes[0]?.id ?? ''
@@ -120,7 +127,6 @@ export function FleetLiveSection({
     [selectedBus?.code, selectedTrip]
   );
 
-  // All OTHER active buses across the campus fleet rendered simultaneously on the vector map
   const otherActiveBusMarkers = useMemo<BusMarkerState[]>(() => {
     const markers: BusMarkerState[] = [];
     for (const trip of trips) {
@@ -146,7 +152,7 @@ export function FleetLiveSection({
 
   return (
     <div className="space-y-6">
-      {/* Dark Hero Fleet Telemetry Strip */}
+      {/* Fleet Telemetry Strip */}
       <section
         aria-label="Fleet status summary"
         className="rounded-[28px] bg-slate-950 p-6 text-white shadow-xl"
@@ -154,15 +160,15 @@ export function FleetLiveSection({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#f2c966]">
-              Live Campus Fleet Telemetry
+              PSG iTech Fleet Telemetry
             </p>
             <h2 className="mt-1 text-xl font-extrabold tracking-[-0.03em] text-white sm:text-2xl">
-              {activeTripsCount} of {buses.length} buses actively broadcasting
+              {activeTripsCount} of {buses.length} buses live
             </h2>
           </div>
           <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-400/30">
             <span className="live-dot h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
-            MapLibre Vector Feed
+            Live Map
           </span>
         </div>
 
@@ -182,7 +188,7 @@ export function FleetLiveSection({
 
           <div className="rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-400">Delayed buses</span>
+              <span className="text-xs font-semibold text-slate-400">Delayed</span>
               <AlertTriangle className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
             </div>
             <p className="mt-2 text-2xl font-extrabold text-white tabular-eta">
@@ -192,7 +198,7 @@ export function FleetLiveSection({
 
           <div className="rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-400">Active routes</span>
+              <span className="text-xs font-semibold text-slate-400">Routes</span>
               <RouteIcon className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
             </div>
             <p className="mt-2 text-2xl font-extrabold text-white tabular-eta">
@@ -202,7 +208,7 @@ export function FleetLiveSection({
 
           <div className="rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-400">Active notices</span>
+              <span className="text-xs font-semibold text-slate-400">Notices</span>
               <Clock className="h-4 w-4 text-emerald-400" aria-hidden="true" />
             </div>
             <p className="mt-2 text-2xl font-extrabold text-white tabular-eta">
@@ -212,67 +218,69 @@ export function FleetLiveSection({
         </div>
       </section>
 
-      {/* Front-and-Center MapLibre GL Vector Fleet Map */}
+      {/* Live MapLibre GL Fleet Map */}
       <section aria-label="Live fleet corridor map">
         <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
-                Real-Time Corridor View
-              </p>
-              <h2 className="mt-1 text-xl font-extrabold tracking-[-0.03em] text-slate-950">
-                Live Corridor Map
+              <h2 className="text-xl font-extrabold tracking-[-0.03em] text-slate-950">
+                Live Fleet Map
               </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Inspecting {selectedRoute?.name ?? 'fleet'} alongside all {activeTripsCount} active campus buses
-              </p>
             </div>
 
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Route map switcher">
-              {routes.map((route) => {
-                const routeTrip = trips.find((t) => t.routeId === route.id);
-                const routeBus = buses.find((b) => b.id === route.assignedBusId);
-                const active = route.id === selectedRoute?.id;
-                return (
-                  <button
-                    key={route.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setSelectedRouteId(route.id)}
-                    className={
-                      active
-                        ? 'inline-flex items-center gap-2 rounded-2xl bg-[#6c1d45] px-4 py-2 text-xs font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors'
-                        : 'inline-flex items-center gap-2 rounded-2xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-200'
-                    }
-                  >
-                    <span>
-                      {route.code} · {routeBus?.code ?? route.name}
-                    </span>
-                    {routeTrip?.sharingLocation && (
-                      <span
-                        aria-hidden="true"
-                        className="h-2 w-2 rounded-full bg-emerald-400"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            {routes.length > 0 && (
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Route map switcher">
+                {routes.map((route) => {
+                  const routeTrip = trips.find((t) => t.routeId === route.id);
+                  const routeBus = buses.find((b) => b.id === route.assignedBusId);
+                  const active = route.id === selectedRoute?.id;
+                  return (
+                    <button
+                      key={route.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setSelectedRouteId(route.id)}
+                      className={
+                        active
+                          ? 'inline-flex items-center gap-2 rounded-2xl bg-[#6c1d45] px-4 py-2 text-xs font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors'
+                          : 'inline-flex items-center gap-2 rounded-2xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-200'
+                      }
+                    >
+                      <span>
+                        {route.code} · {routeBus?.code ?? route.name}
+                      </span>
+                      {routeTrip?.sharingLocation && (
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 rounded-full bg-emerald-400"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {selectedRoute ? (
-            <div className="space-y-4">
-              <BusLiveMap
-                key={selectedRoute.id}
-                stops={mapStops}
-                routePath={selectedRoute.polyline}
-                bus={busMarker}
-                buses={otherActiveBusMarkers}
-                routeColor={selectedRouteColor}
-                heightClassName="h-[440px] lg:h-[500px]"
-                ariaLabel={`Live map for ${selectedRoute.name}`}
-              />
+          <div className="space-y-4">
+            <BusLiveMap
+              key={selectedRoute?.id ?? 'fleet-default'}
+              stops={mapStops}
+              routePath={selectedRoute?.polyline ?? []}
+              bus={busMarker}
+              buses={otherActiveBusMarkers}
+              userLocation={userLocation}
+              center={userLocation ?? PSGITECH_CAMPUS}
+              routeColor={selectedRouteColor}
+              heightClassName="h-[420px] lg:h-[480px]"
+              ariaLabel={
+                selectedRoute
+                  ? `Live map for ${selectedRoute.name}`
+                  : 'PSG iTech live fleet map'
+              }
+            />
 
+            {selectedRoute && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-4 py-3 text-xs">
                 <div className="space-y-0.5">
                   <p className="text-sm font-extrabold text-slate-950">
@@ -301,37 +309,35 @@ export function FleetLiveSection({
                   )}
                 </div>
               </div>
-            </div>
-          ) : (
-            <EmptyGateState
-              title="No route selected"
-              description="Select a route above to inspect live bus telemetry."
-            />
-          )}
+            )}
+          </div>
         </div>
       </section>
 
       {/* Fleet Bus Cards */}
       <section aria-label="Campus fleet status">
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
-              Active Vehicles
-            </p>
-            <h2 className="mt-0.5 text-xl font-extrabold tracking-[-0.03em] text-slate-950">
-              Live Fleet Status
-            </h2>
-          </div>
-          <p className="text-xs font-medium text-slate-500">
-            Select any bus to focus its live corridor above
-          </p>
+          <h2 className="text-xl font-extrabold tracking-[-0.03em] text-slate-950">
+            Fleet Status
+          </h2>
         </div>
 
         {buses.length === 0 ? (
-          <div className="rounded-[28px] border border-slate-200 bg-white p-2 shadow-sm">
+          <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
             <EmptyGateState
-              title="No buses configured"
-              description="Assign a bus to a campus route to begin monitoring live fleet activity."
+              title="No buses added yet"
+              description="Add buses and drivers to start tracking campus routes."
+              action={
+                <button
+                  type="button"
+                  data-testid="empty-add-bus-btn"
+                  onClick={onGoToBusesTab}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-[#6c1d45] px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
+                >
+                  <Plus className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
+                  Go to Buses &amp; Drivers
+                </button>
+              }
             />
           </div>
         ) : (
@@ -431,14 +437,14 @@ export function FleetLiveSection({
                           </span>
                         ) : (
                           <span className="text-xs font-bold text-emerald-700">
-                            No delay
+                            On schedule
                           </span>
                         )}
                       </div>
                       <div className="mt-1 flex items-baseline justify-between gap-2">
                         <p className="truncate text-sm font-bold text-slate-950">
                           {trip?.reachedCollege
-                            ? 'Anna Engineering College Main Gate'
+                            ? 'PSG iTech Campus'
                             : nextStopEta
                               ? nextStopEta.stopName
                               : route?.stops[0]?.name ?? 'Depot'}
@@ -471,16 +477,6 @@ export function FleetLiveSection({
                     >
                       {isSelected ? 'Viewing on Map' : 'Track on Map'}
                     </button>
-                    {isDemo && trip && trip.sharingLocation && !trip.reachedCollege && (
-                      <button
-                        type="button"
-                        onClick={() => onAdvanceDemoBus(trip.id)}
-                        className="inline-flex items-center gap-1 rounded-2xl bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200 transition-colors hover:bg-emerald-100"
-                      >
-                        <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
-                        Step GPS
-                      </button>
-                    )}
                   </div>
                 </article>
               );

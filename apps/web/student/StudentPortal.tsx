@@ -2,7 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
+  ArrowRightLeft,
   Bell,
   BellRing,
   Bus,
@@ -10,14 +12,16 @@ import {
   Check,
   Clock,
   Copy,
+  Crosshair,
   Gauge,
   KeyRound,
   Languages,
+  LogOut,
   Map as MapIcon,
   MapPin,
   Navigation,
-  RefreshCw,
   Route,
+  Send,
   Share2,
   ShieldCheck,
   User,
@@ -38,7 +42,9 @@ import {
 } from '@bus-track/ui';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
+  PSGITECH_CAMPUS,
   deriveStudentStatus,
+  type BusChangeRequestStatus,
   type NotificationPreferences,
 } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
@@ -47,8 +53,6 @@ import {
   buildCoveredPath,
   buildMapStops,
   buildTimelineStops,
-  COLLEGE_NAME,
-  DEMO_INVITE_CODE,
   formatClockTime,
   formatShortTime,
   getHeadlineStatusText,
@@ -57,11 +61,22 @@ import {
   mapTripToBadge,
   resolveActiveBanner,
   resolveDisplayEta,
-  TRANSPORT_CONTACT,
 } from './routeFormatting';
 
-type StudentSectionId = 'status' | 'stops' | 'alerts' | 'share';
+type StudentSectionId = 'status' | 'stops' | 'alerts' | 'share' | 'request';
 type PortalLocale = 'en' | 'ta';
+
+const CAMPUS_NAME = 'PSG iTech, Coimbatore';
+const CAMPUS_SHORT = 'PSG iTech';
+const TRANSPORT_OFFICE_CONTACT = 'Transport Office · transport@psgitech.ac.in';
+
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 function getInitials(name: string): string {
   const parts = name
@@ -86,7 +101,9 @@ function getRouteAccentColor(routeId: string): string {
   }
 }
 
-function getStatusPillStyle(status: ReturnType<typeof mapTripToBadge>['status']): string {
+function getStatusPillStyle(
+  status: ReturnType<typeof mapTripToBadge>['status'],
+): string {
   switch (status) {
     case 'on_time':
     case 'arrived':
@@ -101,13 +118,40 @@ function getStatusPillStyle(status: ReturnType<typeof mapTripToBadge>['status'])
   }
 }
 
+function getRequestStatusPill(status: BusChangeRequestStatus): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case 'approved':
+      return {
+        label: 'Approved',
+        className: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
+      };
+    case 'rejected':
+      return {
+        label: 'Rejected',
+        className: 'bg-rose-50 text-rose-700 border border-rose-200/80',
+      };
+    default:
+      return {
+        label: 'Pending',
+        className: 'bg-amber-50 text-amber-700 border border-amber-200/80',
+      };
+  }
+}
+
 export function StudentPortal() {
+  const router = useRouter();
   const {
     state,
     store,
     ready,
+    session,
     currentUser,
-    signInAsRole,
+    userLocation,
+    refreshUserLocation,
+    signOut,
     pushToast,
     requestNotificationPermission,
   } = useBusData();
@@ -121,19 +165,29 @@ export function StudentPortal() {
   const [pushPermission, setPushPermission] = useState<
     NotificationPermission | 'unsupported'
   >('default');
-  const [lastManualRefresh, setLastManualRefresh] = useState<number | null>(null);
+  const [selectedStopOverride, setSelectedStopOverride] = useState<string | null>(
+    null,
+  );
+  const [localNotifications, setLocalNotifications] =
+    useState<NotificationPreferences>(DEFAULT_NOTIFICATION_PREFERENCES);
+
+  // Bus change / new bus request form state
+  const [showPendingRequestForm, setShowPendingRequestForm] = useState(false);
+  const [requestedRouteId, setRequestedRouteId] = useState('');
+  const [travelDate, setTravelDate] = useState<string>(() => getTodayIsoDate());
+  const [requestReason, setRequestReason] = useState('');
 
   const prevDelayMinutesRef = useRef<number | null>(null);
   const prevReachedCollegeRef = useRef<boolean | null>(null);
 
-  // Ensure demo student role session is set cleanly when landing on /student
+  // Redirect unauthenticated visitors back to login
   useEffect(() => {
-    if (ready && !currentUser) {
-      signInAsRole('student');
+    if (ready && !session) {
+      router.replace('/');
     }
-  }, [ready, currentUser, signInAsRole]);
+  }, [ready, session, router]);
 
-  // Track online/offline status & browser notification permission
+  // Track connectivity & browser notification permission
   useEffect(() => {
     if (typeof window === 'undefined') return;
     setIsOnline(window.navigator.onLine);
@@ -155,102 +209,145 @@ export function StudentPortal() {
     };
   }, []);
 
-  const studentProfile = useMemo(() => {
-    if (currentUser?.role === 'student') {
-      return currentUser;
-    }
-    return state.users.find((u) => u.role === 'student') ?? null;
-  }, [currentUser, state.users]);
+  // Strict admin-only allocation lookup for the signed-in student
+  const allocation = useMemo(() => {
+    if (!session) return null;
+    void state.allocations;
+    return store.getStudentAllocation(session.email);
+  }, [session, state.allocations, store]);
 
-  // Sync locale from saved profile when available
-  useEffect(() => {
-    if (studentProfile?.locale && (studentProfile.locale === 'en' || studentProfile.locale === 'ta')) {
-      setLocale(studentProfile.locale);
-    }
-  }, [studentProfile?.locale]);
+  const allocatedRoute = useMemo(() => {
+    if (!allocation) return null;
+    return state.routes.find((r) => r.id === allocation.routeId) ?? null;
+  }, [allocation, state.routes]);
 
-  const activeRoutes = useMemo(
-    () => state.routes.filter((r) => r.active),
-    [state.routes],
-  );
-
-  const selectedRoute = useMemo(() => {
-    if (activeRoutes.length === 0) return null;
-    const byPref = activeRoutes.find((r) => r.id === studentProfile?.routeId);
-    return byPref ?? activeRoutes[0] ?? null;
-  }, [activeRoutes, studentProfile?.routeId]);
-
-  const selectedStopId = useMemo(() => {
-    if (!selectedRoute || selectedRoute.stops.length === 0) return '';
-    const exists = selectedRoute.stops.some(
-      (s) => s.stopId === studentProfile?.stopId,
-    );
-    if (exists && studentProfile?.stopId) {
-      return studentProfile.stopId;
-    }
-    const preferredIdx = Math.min(3, Math.max(0, selectedRoute.stops.length - 2));
-    return selectedRoute.stops[preferredIdx]?.stopId ?? selectedRoute.stops[0]?.stopId ?? '';
-  }, [selectedRoute, studentProfile?.stopId]);
-
-  const selectedStop = useMemo(
-    () => selectedRoute?.stops.find((s) => s.stopId === selectedStopId) ?? null,
-    [selectedRoute, selectedStopId],
-  );
-
-  const notifications: NotificationPreferences = useMemo(
-    () => studentProfile?.notifications ?? DEFAULT_NOTIFICATION_PREFERENCES,
-    [studentProfile?.notifications],
-  );
+  const allocatedBus = useMemo(() => {
+    if (!allocation) return null;
+    const busId = allocation.busId || allocatedRoute?.assignedBusId || '';
+    if (!busId) return null;
+    return state.buses.find((b) => b.id === busId) ?? null;
+  }, [allocation, allocatedRoute?.assignedBusId, state.buses]);
 
   const activeTrip = useMemo(() => {
-    if (!selectedRoute) return null;
-    return state.trips.find((t) => t.routeId === selectedRoute.id) ?? null;
-  }, [selectedRoute, state.trips]);
-
-  const assignedBus = useMemo(() => {
-    if (!selectedRoute) return null;
-    const busId = activeTrip?.busId ?? selectedRoute.assignedBusId;
-    return state.buses.find((b) => b.id === busId) ?? null;
-  }, [selectedRoute, activeTrip?.busId, state.buses]);
+    if (!allocatedRoute) return null;
+    return state.trips.find((t) => t.routeId === allocatedRoute.id) ?? null;
+  }, [allocatedRoute, state.trips]);
 
   const assignedDriver = useMemo(() => {
-    if (!selectedRoute) return null;
-    const driverId = activeTrip?.driverId ?? selectedRoute.assignedDriverId;
+    if (!allocatedRoute) return null;
+    const driverId = activeTrip?.driverId ?? allocatedRoute.assignedDriverId;
+    if (!driverId) return null;
     return state.drivers.find((d) => d.id === driverId) ?? null;
-  }, [selectedRoute, activeTrip?.driverId, state.drivers]);
+  }, [allocatedRoute, activeTrip?.driverId, state.drivers]);
+
+  const selectedStopId = useMemo(() => {
+    if (!allocatedRoute || allocatedRoute.stops.length === 0) return '';
+    if (
+      selectedStopOverride &&
+      allocatedRoute.stops.some((s) => s.stopId === selectedStopOverride)
+    ) {
+      return selectedStopOverride;
+    }
+    if (
+      allocation?.stopId &&
+      allocatedRoute.stops.some((s) => s.stopId === allocation.stopId)
+    ) {
+      return allocation.stopId;
+    }
+    if (
+      currentUser?.stopId &&
+      allocatedRoute.stops.some((s) => s.stopId === currentUser.stopId)
+    ) {
+      return currentUser.stopId;
+    }
+    return allocatedRoute.stops[0]?.stopId ?? '';
+  }, [allocatedRoute, selectedStopOverride, allocation?.stopId, currentUser?.stopId]);
+
+  const selectedStop = useMemo(
+    () =>
+      allocatedRoute?.stops.find((s) => s.stopId === selectedStopId) ?? null,
+    [allocatedRoute, selectedStopId],
+  );
+
+  // Sync saved notifications if student exists in store
+  useEffect(() => {
+    if (!currentUser?.notifications) return;
+    setLocalNotifications((prev) => ({
+      ...prev,
+      enabled: currentUser.notifications.enabled ?? prev.enabled,
+      tripStarted: currentUser.notifications.tripStarted ?? prev.tripStarted,
+      approaching10m:
+        currentUser.notifications.approaching10m ?? prev.approaching10m,
+      delayOver10m:
+        currentUser.notifications.delayOver10m ?? prev.delayOver10m,
+      routeChange: currentUser.notifications.routeChange ?? prev.routeChange,
+      reachedCollege:
+        currentUser.notifications.reachedCollege ?? prev.reachedCollege,
+      leadMinutes: currentUser.notifications.leadMinutes ?? prev.leadMinutes,
+    }));
+  }, [currentUser?.notifications]);
+
+  // Routes selectable for bus change / new bus request
+  const requestableRoutes = useMemo(() => {
+    if (!allocatedRoute) return state.routes;
+    const others = state.routes.filter((r) => r.id !== allocatedRoute.id);
+    return others.length > 0 ? others : state.routes;
+  }, [state.routes, allocatedRoute]);
+
+  useEffect(() => {
+    if (
+      requestableRoutes.length > 0 &&
+      !requestableRoutes.some((r) => r.id === requestedRouteId)
+    ) {
+      setRequestedRouteId(requestableRoutes[0]!.id);
+    }
+  }, [requestableRoutes, requestedRouteId]);
+
+  const myRequests = useMemo(() => {
+    if (!session) return [];
+    const emailLower = session.email.toLowerCase();
+    return state.busChangeRequests.filter(
+      (r) => r.studentEmail.toLowerCase() === emailLower,
+    );
+  }, [session, state.busChangeRequests]);
 
   const routeNotices = useMemo(() => {
-    if (!selectedRoute) return [];
+    if (!allocatedRoute) return [];
     const now = Date.now();
     return state.notices.filter(
       (n) =>
-        (n.routeId === null || n.routeId === selectedRoute.id) &&
+        (n.routeId === null || n.routeId === allocatedRoute.id) &&
         (n.expiresAt == null || n.expiresAt > now),
     );
-  }, [selectedRoute, state.notices]);
+  }, [allocatedRoute, state.notices]);
 
   const routeNotifications = useMemo(() => {
-    if (!selectedRoute) return [];
+    if (!allocatedRoute) return [];
     return state.notifications
-      .filter((n) => n.routeId === selectedRoute.id || n.routeId === 'all')
-      .slice(0, 6);
-  }, [selectedRoute, state.notifications]);
+      .filter((n) => n.routeId === allocatedRoute.id || n.routeId === 'all')
+      .slice(0, 5);
+  }, [allocatedRoute, state.notifications]);
+
+  const studentUid =
+    currentUser?.uid ??
+    (session
+      ? `uid-${session.email.toLowerCase().replace(/[^a-z0-9]/g, '-')}`
+      : '');
 
   const activeParentLink = useMemo(() => {
-    if (!studentProfile) return null;
+    if (!studentUid) return null;
     return (
       state.parentLinks.find(
-        (l) => l.studentUid === studentProfile.uid && l.active,
+        (l) => l.studentUid === studentUid && l.active,
       ) ?? null
     );
-  }, [state.parentLinks, studentProfile]);
+  }, [state.parentLinks, studentUid]);
 
-  const displayedInviteCode =
-    activeParentLink?.code ?? studentProfile?.parentInviteCode ?? DEMO_INVITE_CODE;
+  const displayedInviteCode = activeParentLink?.code ?? null;
 
-  // Trigger in-app toast when driver reports a new delay or reaches college
+  // Trigger in-app toast when driver reports a delay or reaches college
   useEffect(() => {
-    if (!activeTrip || !selectedRoute) return;
+    if (!activeTrip || !allocatedRoute) return;
     const currentDelay = activeTrip.activeDelayMinutes;
     const currentReached = activeTrip.reachedCollege;
 
@@ -258,14 +355,15 @@ export function StudentPortal() {
       prevDelayMinutesRef.current !== null &&
       currentDelay >= 10 &&
       prevDelayMinutesRef.current < 10 &&
-      notifications.delayOver10m
+      localNotifications.delayOver10m
     ) {
       pushToast({
-        title: `${getRouteDisplayName(selectedRoute)} delayed by ${currentDelay} min`,
+        title: `${getRouteDisplayName(allocatedRoute)} delayed by ${currentDelay} min`,
         body:
           activeTrip.activeDelayNote ||
-          `Delay reported (${activeTrip.activeDelayReason ?? 'route'}). Stop ETAs updated.`,
-        severity: activeTrip.activeDelayReason === 'breakdown' ? 'alert' : 'delay',
+          `Delay reported (${activeTrip.activeDelayReason ?? 'route'}).`,
+        severity:
+          activeTrip.activeDelayReason === 'breakdown' ? 'alert' : 'delay',
       });
     }
 
@@ -273,11 +371,11 @@ export function StudentPortal() {
       prevReachedCollegeRef.current !== null &&
       currentReached &&
       !prevReachedCollegeRef.current &&
-      notifications.reachedCollege
+      localNotifications.reachedCollege
     ) {
       pushToast({
-        title: `${assignedBus?.code ?? 'College Bus'} reached campus`,
-        body: `${getRouteDisplayName(selectedRoute)} arrived at Anna Engineering College.`,
+        title: `${allocatedBus?.code ?? 'Bus'} reached ${CAMPUS_SHORT}`,
+        body: `${getRouteDisplayName(allocatedRoute)} arrived at campus.`,
         severity: 'info',
       });
     }
@@ -286,38 +384,59 @@ export function StudentPortal() {
     prevReachedCollegeRef.current = currentReached;
   }, [
     activeTrip,
-    selectedRoute,
-    assignedBus?.code,
-    notifications.delayOver10m,
-    notifications.reachedCollege,
+    allocatedRoute,
+    allocatedBus?.code,
+    localNotifications.delayOver10m,
+    localNotifications.reachedCollege,
     pushToast,
   ]);
 
+  const handleSignOut = useCallback(() => {
+    signOut();
+    router.replace('/');
+  }, [signOut, router]);
+
+  const handleLocateMe = useCallback(() => {
+    refreshUserLocation();
+    pushToast({
+      title: locale === 'ta' ? 'உங்கள் இடம் புதுப்பிக்கப்படுகிறது' : 'Updating your location',
+      body:
+        locale === 'ta'
+          ? 'வரைபடத்தில் உங்கள் GPS இடம் காட்டப்படும்.'
+          : 'Centering live GPS marker on the map.',
+      severity: 'info',
+    });
+  }, [refreshUserLocation, pushToast, locale]);
+
   const persistPreferences = useCallback(
     (next: {
-      routeId?: string;
       stopId?: string;
       notifications?: NotificationPreferences;
       locale?: PortalLocale;
     }) => {
-      if (!studentProfile || !selectedRoute) return;
-      const targetRouteId = next.routeId ?? selectedRoute.id;
-      const targetRoute =
-        state.routes.find((r) => r.id === targetRouteId) ?? selectedRoute;
-      const validStop = targetRoute.stops.some((s) => s.stopId === next.stopId)
-        ? (next.stopId as string)
-        : targetRoute.stops.some((s) => s.stopId === selectedStopId)
-          ? selectedStopId
-          : (targetRoute.stops[0]?.stopId ?? selectedStopId);
+      if (!allocatedRoute || !studentUid) return;
+      const validStop =
+        next.stopId &&
+        allocatedRoute.stops.some((s) => s.stopId === next.stopId)
+          ? next.stopId
+          : selectedStopId || allocatedRoute.stops[0]?.stopId || '';
+      if (!validStop) return;
 
-      store.updateStudentPreferences(studentProfile.uid, {
-        routeId: targetRouteId,
+      store.updateStudentPreferences(studentUid, {
+        routeId: allocatedRoute.id,
         stopId: validStop,
-        notifications: next.notifications ?? notifications,
+        notifications: next.notifications ?? localNotifications,
         locale: next.locale ?? locale,
       });
     },
-    [studentProfile, selectedRoute, selectedStopId, notifications, locale, state.routes, store],
+    [
+      allocatedRoute,
+      studentUid,
+      selectedStopId,
+      localNotifications,
+      locale,
+      store,
+    ],
   );
 
   const handleToggleLocale = useCallback(() => {
@@ -326,27 +445,9 @@ export function StudentPortal() {
     persistPreferences({ locale: nextLocale });
   }, [locale, persistPreferences]);
 
-  const handleRouteChange = useCallback(
-    (event: React.ChangeEvent<HTMLSelectElement>) => {
-      const nextRouteId = event.target.value;
-      const nextRoute = state.routes.find((r) => r.id === nextRouteId);
-      if (!nextRoute) return;
-
-      const tripForRoute = state.trips.find((t) => t.routeId === nextRouteId);
-      const upcomingStop = tripForRoute?.stopEtas.find((s) => !s.passed);
-      const defaultStopId =
-        upcomingStop?.stopId ??
-        nextRoute.stops[Math.min(2, Math.max(0, nextRoute.stops.length - 1))]?.stopId ??
-        nextRoute.stops[0]?.stopId ??
-        '';
-
-      persistPreferences({ routeId: nextRouteId, stopId: defaultStopId });
-    },
-    [state.routes, state.trips, persistPreferences],
-  );
-
   const handleStopChange = useCallback(
     (nextStopId: string) => {
+      setSelectedStopOverride(nextStopId);
       persistPreferences({ stopId: nextStopId });
     },
     [persistPreferences],
@@ -357,7 +458,7 @@ export function StudentPortal() {
       handleStopChange(stop.id);
       pushToast({
         title: 'Boarding stop updated',
-        body: `Your boarding stop is now ${stop.name}.`,
+        body: stop.name,
         severity: 'info',
       });
     },
@@ -373,12 +474,13 @@ export function StudentPortal() {
       value: boolean,
     ) => {
       const nextPrefs: NotificationPreferences = {
-        ...notifications,
+        ...localNotifications,
         [key]: value,
       };
+      setLocalNotifications(nextPrefs);
       persistPreferences({ notifications: nextPrefs });
     },
-    [notifications, persistPreferences],
+    [localNotifications, persistPreferences],
   );
 
   const handleEnablePush = useCallback(async () => {
@@ -386,42 +488,43 @@ export function StudentPortal() {
     setPushPermission(result);
     if (result === 'granted') {
       pushToast({
-        title: 'Browser push alerts enabled',
-        body: 'You will receive alerts when your bus starts, approaches, or is delayed.',
+        title: 'Push alerts enabled',
+        body: 'You will receive live bus notifications.',
         severity: 'info',
       });
     } else if (result === 'denied') {
       pushToast({
-        title: 'Browser notifications blocked',
-        body: 'Enable notifications in browser site settings to receive background push alerts.',
+        title: 'Notifications blocked',
+        body: 'Allow notifications in browser settings.',
         severity: 'delay',
       });
     } else {
       pushToast({
         title: 'In-app alerts active',
-        body: 'Browser push is not supported on this device; live alerts appear inside the app.',
+        body: 'Live alerts will appear inside this portal.',
         severity: 'info',
       });
     }
   }, [requestNotificationPermission, pushToast]);
 
   const handleGenerateParentCode = useCallback(() => {
-    if (!studentProfile || !selectedRoute || !selectedStopId) return;
+    if (!studentUid || !allocatedRoute || !selectedStopId) return;
     const link = store.generateParentCode(
-      studentProfile.uid,
-      selectedRoute.id,
+      studentUid,
+      allocatedRoute.id,
       selectedStopId,
     );
     setCopiedCode(false);
     setCopiedLink(false);
     pushToast({
-      title: 'New parent invite code ready',
-      body: `Share code ${link.code} with your parent for read-only tracking of ${getRouteDisplayName(selectedRoute)}.`,
+      title: 'Parent invite code generated',
+      body: `Code ${link.code} is ready to share.`,
       severity: 'info',
     });
-  }, [studentProfile, selectedRoute, selectedStopId, store, pushToast]);
+  }, [studentUid, allocatedRoute, selectedStopId, store, pushToast]);
 
   const handleCopyCode = useCallback(async () => {
+    if (!displayedInviteCode) return;
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(displayedInviteCode);
@@ -429,20 +532,21 @@ export function StudentPortal() {
       setCopiedCode(true);
       pushToast({
         title: 'Invite code copied',
-        body: `Code ${displayedInviteCode} copied to clipboard.`,
+        body: displayedInviteCode,
         severity: 'info',
       });
       setTimeout(() => setCopiedCode(false), 2500);
     } catch {
       pushToast({
-        title: `Invite code: ${displayedInviteCode}`,
-        body: 'Copy the 6-character code above and send it to your parent.',
+        title: `Code: ${displayedInviteCode}`,
+        body: 'Copy the 6-character code above.',
         severity: 'info',
       });
     }
   }, [displayedInviteCode, pushToast]);
 
   const handleCopyShareLink = useCallback(async () => {
+    if (!displayedInviteCode) return;
     const origin =
       typeof window !== 'undefined' ? window.location.origin : '';
     const url = `${origin}/parent?code=${encodeURIComponent(displayedInviteCode)}`;
@@ -452,23 +556,67 @@ export function StudentPortal() {
       }
       setCopiedLink(true);
       pushToast({
-        title: 'Parent tracking link copied',
-        body: `Direct link for code ${displayedInviteCode} copied.`,
+        title: 'Parent link copied',
+        body: `Direct link for ${displayedInviteCode} copied.`,
         severity: 'info',
       });
       setTimeout(() => setCopiedLink(false), 2500);
     } catch {
       pushToast({
-        title: 'Share link ready',
+        title: 'Share link',
         body: url,
         severity: 'info',
       });
     }
   }, [displayedInviteCode, pushToast]);
 
-  const handleRefresh = useCallback(() => {
-    setLastManualRefresh(Date.now());
-  }, []);
+  const handleSubmitBusRequest = useCallback(
+    (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!session || !requestedRouteId) return;
+      const targetRoute = state.routes.find((r) => r.id === requestedRouteId);
+      if (!targetRoute) return;
+
+      const trimmedReason = requestReason.trim();
+      if (!trimmedReason) {
+        pushToast({
+          title: 'Reason required',
+          body: 'Enter a short reason for your bus request.',
+          severity: 'delay',
+        });
+        return;
+      }
+
+      store.submitBusChangeRequest({
+        studentEmail: session.email,
+        studentName: allocation?.studentName || session.name,
+        fromRouteId: allocatedRoute?.id ?? null,
+        requestedRouteId: targetRoute.id,
+        requestedBusId: targetRoute.assignedBusId,
+        travelDate: travelDate || getTodayIsoDate(),
+        reason: trimmedReason,
+      });
+
+      setRequestReason('');
+      setShowPendingRequestForm(false);
+      pushToast({
+        title: 'Request sent to Transport Admin',
+        body: `Requested ${getRouteDisplayName(targetRoute)} for ${travelDate}.`,
+        severity: 'info',
+      });
+    },
+    [
+      session,
+      requestedRouteId,
+      state.routes,
+      requestReason,
+      travelDate,
+      allocation?.studentName,
+      allocatedRoute?.id,
+      store,
+      pushToast,
+    ],
+  );
 
   const scrollToSection = useCallback((sectionId: StudentSectionId) => {
     setActiveTab(sectionId);
@@ -485,29 +633,389 @@ export function StudentPortal() {
     }
   }, []);
 
-  if (!ready || !selectedRoute) {
+  if (!ready || !session) {
     return (
       <BusRoadLoader
         size="fullscreen"
-        label="Loading live bus status..."
+        label="Loading student portal..."
       />
     );
   }
 
+  const studentFullName = allocation?.studentName || session.name;
+  const studentFirstName = studentFullName.split(/\s+/)[0] || 'Student';
+  const studentInitials = getInitials(studentFullName);
+  const isTamil = locale === 'ta';
+
+  const renderFloatingHeader = (hasAlertsSection: boolean) => (
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 pt-4 md:px-7 md:pt-6">
+      <Link
+        href="/"
+        className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-white/95 p-2 pr-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3"
+      >
+        <span className="flex items-center gap-2 md:hidden">
+          <Brand compact />
+          <span className="text-sm font-extrabold tracking-[-0.04em] text-[#6c1d45]">
+            PSGiTech
+          </span>
+        </span>
+        <span className="hidden md:inline-flex">
+          <Brand />
+        </span>
+      </Link>
+
+      <div className="pointer-events-auto flex items-center gap-2">
+        {!isOnline && (
+          <span
+            role="status"
+            className="inline-flex items-center gap-1.5 rounded-full bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+          >
+            <WifiOff size={14} aria-hidden="true" />
+            <span>Offline</span>
+          </span>
+        )}
+
+        <button
+          type="button"
+          onClick={handleLocateMe}
+          aria-label="My location"
+          title={isTamil ? 'என் இடம்' : 'My location'}
+          className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${
+            userLocation
+              ? 'bg-emerald-600 text-white'
+              : 'bg-white/95 text-slate-900'
+          }`}
+        >
+          <Crosshair size={18} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFollowBus((prev) => !prev)}
+          aria-label={followBus ? 'Stop following bus' : 'Follow bus on map'}
+          title={followBus ? 'Following bus' : 'Follow bus'}
+          className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${
+            followBus
+              ? 'bg-[#6c1d45] text-white'
+              : 'bg-white/95 text-slate-900'
+          }`}
+        >
+          <Navigation size={18} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleToggleLocale}
+          aria-label={
+            isTamil ? 'Switch language to English' : 'Switch language to Tamil'
+          }
+          title={isTamil ? 'English' : 'தமிழ்'}
+          className="icon-button relative bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+        >
+          <Languages size={19} aria-hidden="true" />
+          <span className="absolute -bottom-1 -right-1 rounded-md bg-[#6c1d45] px-1 py-0.5 text-[9px] font-extrabold leading-none text-white">
+            {isTamil ? 'த' : 'EN'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (hasAlertsSection) {
+              scrollToSection('alerts');
+            } else {
+              pushToast({
+                title: isTamil ? 'அறிவிப்புகள் இல்லை' : 'No bus alerts yet',
+                body: isTamil
+                  ? 'பேருந்து ஒதுக்கப்பட்ட பிறகு அறிவிப்புகள் இயங்கும்.'
+                  : 'Alerts activate once your bus is allocated.',
+                severity: 'info',
+              });
+            }
+          }}
+          aria-label="Open bus alerts"
+          title={isTamil ? 'அறிவிப்புகள்' : 'Bus alerts'}
+          className="icon-button relative bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+        >
+          <Bell size={19} aria-hidden="true" />
+          {hasAlertsSection && (
+            <span
+              aria-hidden="true"
+              className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white"
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
+          data-testid="logout-btn"
+          onClick={handleSignOut}
+          aria-label="Sign out"
+          title={isTamil ? 'வெளியேறு' : 'Sign out'}
+          className="icon-button bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl hover:text-rose-700"
+        >
+          <LogOut size={18} aria-hidden="true" />
+        </button>
+
+        <div
+          aria-label={`Signed in as ${studentFullName}`}
+          title={session.email}
+          className="grid h-10 w-10 place-items-center rounded-full bg-[#6c1d45] text-xs font-bold text-white shadow-lg shadow-[#6c1d45]/25"
+        >
+          {studentInitials}
+        </div>
+      </div>
+    </header>
+  );
+
+  // =========================================================================
+  // 1. PENDING ALLOCATION STATE (No bus allotted by Admin yet)
+  // =========================================================================
+  if (!allocation || !allocatedRoute) {
+    return (
+      <div className="flex min-h-[100svh] flex-col bg-[#eef3f1] text-slate-950">
+        <main className="relative flex-1 overflow-x-hidden bg-[#eef3f1] text-slate-950">
+          <section
+            aria-label="Campus map and allocation status"
+            className="relative w-full md:h-[100svh] md:min-h-[720px]"
+          >
+            <div className="relative h-[54svh] min-h-[380px] w-full md:h-full">
+              <div
+                id="student-map"
+                data-testid="live-map"
+                role="region"
+                aria-label="Live campus map"
+                className="h-full w-full"
+              >
+                <BusLiveMap
+                  borderless
+                  stops={[]}
+                  userLocation={userLocation}
+                  center={userLocation ?? PSGITECH_CAMPUS}
+                  zoom={14}
+                  controlsPosition="top-right"
+                  heightClassName="h-full"
+                  ariaLabel="Interactive campus map"
+                />
+              </div>
+
+              <div
+                aria-hidden="true"
+                className="map-shade pointer-events-none absolute inset-x-0 top-0 z-10 h-24"
+              />
+
+              {renderFloatingHeader(false)}
+            </div>
+
+            {/* Floating Frosted Bottom-Left Pending Card */}
+            <div
+              id="student-status"
+              className="relative z-20 -mt-5 mx-3 pb-6 sm:mx-5 md:absolute md:bottom-6 md:left-7 md:m-0 md:max-h-[calc(100svh-112px)] md:w-[432px] md:overflow-y-auto md:pb-0"
+            >
+              <div className="rounded-[28px] border border-white/75 bg-white/96 p-5 shadow-[0_18px_60px_rgba(15,23,42,0.14)] backdrop-blur-2xl">
+                <p className="truncate text-xs font-bold uppercase tracking-[0.16em] text-[#6c1d45]">
+                  {isTamil
+                    ? `காலை வணக்கம், ${studentFirstName}`
+                    : `Good morning, ${studentFirstName}`}
+                </p>
+
+                <div className="mt-3 rounded-[22px] bg-slate-950 p-5 text-white">
+                  <div className="flex items-center gap-3">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#6c1d45] text-[#f2c966]">
+                      <BusFront size={20} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <h1 className="text-lg font-extrabold tracking-[-0.03em] text-white">
+                        {isTamil
+                          ? 'பேருந்து ஒதுக்கீடு நிலுவையில் உள்ளது'
+                          : 'Bus allocation pending'}
+                      </h1>
+                    </div>
+                  </div>
+                  <p className="mt-3 text-xs leading-relaxed text-slate-300">
+                    Transport admin has not allotted a bus to {session.email} yet.
+                  </p>
+                </div>
+
+                {state.routes.length > 0 && (
+                  <div
+                    data-testid="bus-change-request-card"
+                    className="mt-4"
+                  >
+                    {!showPendingRequestForm ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowPendingRequestForm(true)}
+                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-4 text-xs font-extrabold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
+                      >
+                        <Send size={15} aria-hidden="true" />
+                        <span>{isTamil ? 'பேருந்து கோரிக்கை' : 'Request a bus'}</span>
+                      </button>
+                    ) : (
+                      <form
+                        onSubmit={handleSubmitBusRequest}
+                        className="space-y-3 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-4"
+                      >
+                        <div className="flex items-center justify-between">
+                          <h2 className="text-xs font-extrabold uppercase tracking-[0.14em] text-[#6c1d45]">
+                            {isTamil ? 'பேருந்து கோரிக்கை' : 'Request a bus'}
+                          </h2>
+                          <button
+                            type="button"
+                            onClick={() => setShowPendingRequestForm(false)}
+                            className="text-xs font-bold text-slate-500 hover:text-slate-900"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="pending-req-route"
+                            className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
+                          >
+                            Route
+                          </label>
+                          <select
+                            id="pending-req-route"
+                            value={requestedRouteId}
+                            onChange={(e) => setRequestedRouteId(e.target.value)}
+                            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900 focus:border-[#6c1d45] focus:outline-none"
+                          >
+                            {state.routes.map((route) => {
+                              const bus = state.buses.find(
+                                (b) => b.id === route.assignedBusId,
+                              );
+                              return (
+                                <option key={route.id} value={route.id}>
+                                  {getRouteOptionLabel(route)}
+                                  {bus ? ` · ${bus.code}` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="pending-req-date"
+                            className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
+                          >
+                            Travel Date
+                          </label>
+                          <input
+                            id="pending-req-date"
+                            type="date"
+                            value={travelDate}
+                            onChange={(e) => setTravelDate(e.target.value)}
+                            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900 focus:border-[#6c1d45] focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="pending-req-reason"
+                            className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
+                          >
+                            Reason
+                          </label>
+                          <input
+                            id="pending-req-reason"
+                            type="text"
+                            maxLength={140}
+                            value={requestReason}
+                            onChange={(e) => setRequestReason(e.target.value)}
+                            placeholder="New semester boarding stop"
+                            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#6c1d45] focus:outline-none"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#6c1d45] px-4 text-xs font-extrabold text-white transition-colors hover:bg-[#581637]"
+                        >
+                          <Send size={14} aria-hidden="true" />
+                          <span>Submit Request</span>
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {myRequests.length > 0 && (
+                  <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                      Your Requests
+                    </p>
+                    {myRequests.map((req) => {
+                      const targetRoute = state.routes.find(
+                        (r) => r.id === req.requestedRouteId,
+                      );
+                      const pill = getRequestStatusPill(req.status);
+                      return (
+                        <div
+                          key={req.id}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-[#f5f8f7] px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-bold text-slate-900">
+                              {targetRoute
+                                ? getRouteDisplayName(targetRoute)
+                                : req.requestedRouteId}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {req.travelDate} · {req.reason}
+                            </p>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${pill.className}`}
+                          >
+                            {pill.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <AppFooter
+          collegeName={CAMPUS_NAME}
+          privacyHref="/privacy"
+          transportContact={TRANSPORT_OFFICE_CONTACT}
+        />
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 2. ALLOCATED STUDENT LIVE VIEW
+  // =========================================================================
   const statusSummary = deriveStudentStatus({
     trip: activeTrip,
-    route: selectedRoute,
+    route: allocatedRoute,
     stopId: selectedStopId,
   });
 
   const badge = mapTripToBadge(activeTrip, statusSummary);
   const headlineStatus = getHeadlineStatusText(activeTrip, statusSummary);
-  const displayEta = resolveDisplayEta(activeTrip, selectedRoute, selectedStopId);
+  const displayEta = resolveDisplayEta(
+    activeTrip,
+    allocatedRoute,
+    selectedStopId,
+  );
   const activeBanner = resolveActiveBanner(activeTrip, routeNotices);
-  const timelineStops = buildTimelineStops(selectedRoute, activeTrip, selectedStopId);
-  const mapStops = buildMapStops(selectedRoute, activeTrip, selectedStopId);
-  const coveredPath = buildCoveredPath(selectedRoute, activeTrip);
-  const busMarker = buildBusMarker(activeTrip, assignedBus?.code);
+  const timelineStops = buildTimelineStops(
+    allocatedRoute,
+    activeTrip,
+    selectedStopId,
+  );
+  const mapStops = buildMapStops(allocatedRoute, activeTrip, selectedStopId);
+  const coveredPath = buildCoveredPath(allocatedRoute, activeTrip);
+  const busMarker = buildBusMarker(activeTrip, allocatedBus?.code);
 
   const isTripRunning =
     activeTrip !== null &&
@@ -520,34 +1028,24 @@ export function StudentPortal() {
   const completedStopsCount =
     isTripRunning && activeTrip
       ? isArrived
-        ? selectedRoute.stops.length
+        ? allocatedRoute.stops.length
         : Math.max(0, activeTrip.lastPassedStopIndex + 1)
       : 0;
 
   const nextStopName =
     isTripRunning && activeTrip && !isArrived
-      ? selectedRoute.stops[activeTrip.nextStopIndex]?.name
+      ? allocatedRoute.stops[activeTrip.nextStopIndex]?.name
       : undefined;
 
-  const lastUpdatedTs = Math.max(
-    activeTrip?.updatedAt ?? 0,
-    lastManualRefresh ?? 0,
-    state.updatedAt,
-  );
-
-  const studentFullName = studentProfile?.name ?? 'Ananya Krishnan';
-  const studentFirstName = studentFullName.split(/\s+/)[0] ?? 'Ananya';
-  const studentInitials = getInitials(studentFullName);
-  const routeAccentColor = getRouteAccentColor(selectedRoute.id);
+  const lastUpdatedTs = Math.max(activeTrip?.updatedAt ?? 0, state.updatedAt);
+  const routeAccentColor = getRouteAccentColor(allocatedRoute.id);
   const alertBadgeCount =
     (activeTrip && activeTrip.activeDelayMinutes > 0 ? 1 : 0) +
     routeNotices.filter((n) => n.severity !== 'info').length;
-  const isTamil = locale === 'ta';
   const speedText =
     isTripRunning && activeTrip?.currentLocation
       ? `${Math.round(activeTrip.currentLocation.speedKmh)} km/h`
       : 'Parked';
-
   const etaNumeral =
     displayEta.minutes === null
       ? '--'
@@ -560,10 +1058,9 @@ export function StudentPortal() {
             1. FULL-BLEED INTERACTIVE MAPLIBRE GL HERO STAGE
         ============================================================ */}
         <section
-          aria-label="Live bus map and status stage"
+          aria-label="Live bus map and status"
           className="relative w-full md:h-[100svh] md:min-h-[760px]"
         >
-          {/* Full-bleed Map Canvas */}
           <div className="relative h-[52svh] min-h-[390px] w-full md:h-full">
             <div
               id="student-map"
@@ -580,9 +1077,10 @@ export function StudentPortal() {
               <BusLiveMap
                 borderless
                 stops={mapStops}
-                routePath={selectedRoute.polyline}
+                routePath={allocatedRoute.polyline}
                 coveredPath={coveredPath}
                 bus={busMarker}
+                userLocation={userLocation}
                 routeColor={routeAccentColor}
                 userStopId={selectedStopId}
                 selectedStopId={selectedStopId}
@@ -590,110 +1088,18 @@ export function StudentPortal() {
                 followBus={followBus}
                 controlsPosition="top-right"
                 heightClassName="h-full"
-                ariaLabel="Interactive bus route canvas"
+                ariaLabel="Interactive bus route map"
               />
             </div>
 
-            {/* Subtle top vignette for header readability */}
             <div
               aria-hidden="true"
               className="map-shade pointer-events-none absolute inset-x-0 top-0 z-10 h-24"
             />
 
-            {/* Floating Frosted Top Header */}
-            <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 pt-4 md:px-7 md:pt-6">
-              <Link
-                href="/"
-                className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-white/95 p-2 pr-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3"
-              >
-                <span className="flex items-center gap-2 md:hidden">
-                  <Brand compact />
-                  <span className="text-sm font-extrabold tracking-[-0.04em] text-[#6c1d45]">
-                    PSGiTech
-                  </span>
-                </span>
-                <span className="hidden md:inline-flex">
-                  <Brand />
-                </span>
-              </Link>
+            {renderFloatingHeader(true)}
 
-              <div className="pointer-events-auto flex items-center gap-2">
-                {!isOnline && (
-                  <span
-                    role="status"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
-                  >
-                    <WifiOff size={14} aria-hidden="true" />
-                    <span>Offline</span>
-                  </span>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setFollowBus((prev) => !prev)}
-                  aria-label={followBus ? 'Stop following bus' : 'Follow bus on map'}
-                  title={followBus ? 'Following bus' : 'Follow bus'}
-                  className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${
-                    followBus
-                      ? 'bg-[#6c1d45] text-white'
-                      : 'bg-white/95 text-slate-900'
-                  }`}
-                >
-                  <Navigation size={18} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleLocale}
-                  aria-label={
-                    isTamil
-                      ? 'Switch language to English'
-                      : 'Switch language to Tamil'
-                  }
-                  title={isTamil ? 'English' : 'தமிழ்'}
-                  className="icon-button relative bg-white/95 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
-                >
-                  <Languages size={19} aria-hidden="true" />
-                  <span className="absolute -bottom-1 -right-1 rounded-md bg-[#6c1d45] px-1 py-0.5 text-[9px] font-extrabold leading-none text-white">
-                    {isTamil ? 'த' : 'EN'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => scrollToSection('alerts')}
-                  aria-label="Open bus alerts"
-                  title="Bus alerts"
-                  className="icon-button relative bg-white/95 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
-                >
-                  <Bell size={19} aria-hidden="true" />
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white"
-                  />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleRefresh}
-                  aria-label="Refresh live bus telemetry"
-                  title="Refresh"
-                  className="icon-button hidden bg-white/95 shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:grid"
-                >
-                  <RefreshCw size={18} aria-hidden="true" />
-                </button>
-
-                <div
-                  aria-label={`Signed in as ${studentFullName}`}
-                  title={studentFullName}
-                  className="grid h-10 w-10 place-items-center rounded-full bg-[#6c1d45] text-xs font-bold text-white shadow-lg shadow-[#6c1d45]/25"
-                >
-                  {studentInitials}
-                </div>
-              </div>
-            </header>
-
-            {/* Floating Live Map Pill Badge */}
+            {/* Floating Live Map Pill */}
             <div
               data-testid="last-updated"
               className="pointer-events-auto absolute bottom-8 left-4 z-20 inline-flex items-center gap-2 rounded-full bg-slate-950/85 px-3 py-2 text-[11px] font-bold text-white shadow-lg backdrop-blur-md md:bottom-6 md:left-auto md:right-7"
@@ -706,7 +1112,8 @@ export function StudentPortal() {
                 }
               />
               <span>
-                {isTamil ? 'நேரடி வரைபடம்' : 'Live map'} · {assignedBus?.code ?? 'Bus'}
+                {isTamil ? 'நேரடி வரைபடம்' : 'Live map'} ·{' '}
+                {allocatedBus?.code ?? allocatedRoute.code}
               </span>
               <span className="text-slate-500">·</span>
               <span className="tabular-eta text-slate-300">
@@ -716,7 +1123,7 @@ export function StudentPortal() {
           </div>
 
           {/* ============================================================
-              2. FLOATING FROSTED BOTTOM-LEFT SHEET (Desktop overlay / Mobile sheet)
+              2. FLOATING FROSTED BOTTOM-LEFT SHEET
           ============================================================ */}
           <div
             id="student-status"
@@ -732,7 +1139,7 @@ export function StudentPortal() {
                       : `Good morning, ${studentFirstName}`}
                   </p>
                   <h1 className="mt-0.5 truncate text-lg font-extrabold tracking-[-0.03em] text-slate-950">
-                    {getRouteDisplayName(selectedRoute)}
+                    {getRouteDisplayName(allocatedRoute)}
                   </h1>
                 </div>
 
@@ -754,36 +1161,14 @@ export function StudentPortal() {
                 </span>
               </div>
 
-              {/* Compact Route & Boarding Stop Selectors */}
-              <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="student-route-select"
-                    className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
-                  >
-                    Bus Route
-                  </label>
-                  <select
-                    id="student-route-select"
-                    data-testid="route-select"
-                    value={selectedRoute.id}
-                    onChange={handleRouteChange}
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 transition-colors focus:border-[#6c1d45] focus:bg-white focus:outline-none"
-                  >
-                    {activeRoutes.map((route) => (
-                      <option key={route.id} value={route.id}>
-                        {getRouteOptionLabel(route)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
+              {/* Compact Boarding Stop Picker (Allocated Route Stops Only) */}
+              {allocatedRoute.stops.length > 0 && (
+                <div className="mt-3.5">
                   <label
                     htmlFor="student-stop-select"
                     className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
                   >
-                    Boarding Stop
+                    {isTamil ? 'ஏறும் நிறுத்தம்' : 'Boarding Stop'}
                   </label>
                   <select
                     id="student-stop-select"
@@ -792,14 +1177,14 @@ export function StudentPortal() {
                     onChange={(e) => handleStopChange(e.target.value)}
                     className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 transition-colors focus:border-[#6c1d45] focus:bg-white focus:outline-none"
                   >
-                    {selectedRoute.stops.map((stop) => (
+                    {allocatedRoute.stops.map((stop) => (
                       <option key={stop.stopId} value={stop.stopId}>
                         {stop.name} ({stop.scheduledTime})
                       </option>
                     ))}
                   </select>
                 </div>
-              </div>
+              )}
 
               {/* Offline Warning */}
               {!isOnline && (
@@ -807,14 +1192,16 @@ export function StudentPortal() {
                   role="status"
                   className="mt-3 flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900"
                 >
-                  <WifiOff size={15} className="shrink-0 text-amber-700" aria-hidden="true" />
-                  <span>
-                    Offline mode — showing last known bus position and scheduled times.
-                  </span>
+                  <WifiOff
+                    size={15}
+                    className="shrink-0 text-amber-700"
+                    aria-hidden="true"
+                  />
+                  <span>Offline — showing last known bus position.</span>
                 </div>
               )}
 
-              {/* Active Delay / Route Notice Banner */}
+              {/* Active Delay / Notice Banner */}
               {activeBanner && (
                 <div data-testid="delay-banner" className="mt-3.5">
                   <DelayBanner
@@ -835,16 +1222,16 @@ export function StudentPortal() {
                 data-testid="status-card"
                 className="dark relative mt-4 overflow-hidden rounded-[24px] bg-slate-950 p-5 text-white shadow-xl shadow-slate-950/20"
               >
-                {/* Ambient burgundy glow */}
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute -right-12 -top-14 h-40 w-40 rounded-full bg-[#a33770]/30 blur-2xl"
                 />
 
-                {/* Top row: Eyebrow + Status Pill */}
                 <div className="relative flex items-center justify-between gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#f2c966]">
-                    {isTamil ? 'உங்கள் ஒதுக்கப்பட்ட பேருந்து' : 'YOUR ALLOCATED BUS'}
+                    {isTamil
+                      ? 'உங்கள் ஒதுக்கப்பட்ட பேருந்து'
+                      : 'YOUR ALLOCATED BUS'}
                   </span>
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${getStatusPillStyle(
@@ -892,7 +1279,7 @@ export function StudentPortal() {
                   </div>
                 </div>
 
-                {/* Bottom Strip: Bus Info + Speed + StatusRoadProgress */}
+                {/* Bottom Strip: Bus + Speed + Progress */}
                 <div className="relative mt-4 border-t border-white/10 pt-4">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
@@ -901,11 +1288,13 @@ export function StudentPortal() {
                       </span>
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-white">
-                          {assignedBus?.code ?? 'Bus'} · {getRouteDisplayName(selectedRoute)}
+                          {allocatedBus?.code ?? 'Bus'} ·{' '}
+                          {getRouteDisplayName(allocatedRoute)}
                         </p>
                         <p className="truncate text-[11px] font-medium text-slate-400">
-                          {assignedBus?.registrationNumber ?? selectedRoute.code} ·{' '}
-                          {assignedDriver?.name ?? 'Assigned Driver'}
+                          {allocatedBus?.registrationNumber ??
+                            allocatedRoute.code}{' '}
+                          · {assignedDriver?.name ?? 'Assigned Driver'}
                         </p>
                       </div>
                     </div>
@@ -918,32 +1307,31 @@ export function StudentPortal() {
                     </div>
                   </div>
 
-                  {/* Road Progress / Arrived Door / Empty Gate inside dark card */}
                   <div className="mt-4">
                     {!isTripRunning ? (
                       <EmptyGateState
                         title={
                           activeTrip?.status === 'ended'
-                            ? 'Today’s trip has ended'
-                            : 'No trip running right now'
+                            ? 'Trip ended'
+                            : 'No active trip'
                         }
-                        description={`Next scheduled departure for ${getRouteDisplayName(selectedRoute)} is at ${selectedRoute.startTime}.`}
-                        className="px-4 py-5"
+                        description={`Departure: ${allocatedRoute.startTime}`}
+                        className="px-4 py-4"
                       />
                     ) : isArrived ? (
                       <ArrivedDoorAnimation
                         arrived={true}
-                        stopName="Anna Engineering College Main Gate"
-                        busNumber={assignedBus?.code}
+                        stopName={`${CAMPUS_SHORT} Main Gate`}
+                        busNumber={allocatedBus?.code}
                         className="p-4"
                       />
                     ) : (
                       <StatusRoadProgress
                         progress={statusSummary.progressPercent / 100}
                         completedStops={completedStopsCount}
-                        totalStops={selectedRoute.stops.length}
+                        totalStops={allocatedRoute.stops.length}
                         nextStopName={nextStopName}
-                        destinationName="Anna Engineering College"
+                        destinationName={CAMPUS_SHORT}
                         status={badge.status}
                       />
                     )}
@@ -951,7 +1339,7 @@ export function StudentPortal() {
                 </div>
               </section>
 
-              {/* Action Row — 2 crisp Figma pills + quick alerts link */}
+              {/* Quick Jump Buttons */}
               <div className="mt-4 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -959,7 +1347,7 @@ export function StudentPortal() {
                   className="flex min-h-[44px] items-center justify-center gap-2 rounded-2xl bg-slate-100 px-4 text-xs font-extrabold text-slate-700 transition-colors hover:bg-slate-200"
                 >
                   <Route size={15} aria-hidden="true" />
-                  <span>{isTamil ? 'வழித்தட நிறுத்தங்கள்' : 'Route Stops'}</span>
+                  <span>{isTamil ? 'நிறுத்தங்கள்' : 'Route Stops'}</span>
                 </button>
                 <button
                   type="button"
@@ -971,112 +1359,60 @@ export function StudentPortal() {
                 </button>
               </div>
 
-              {/* Emerald Privacy Strip */}
-              <div className="mt-3.5 flex items-start gap-2.5 rounded-2xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-900">
+              {/* Privacy Note */}
+              <div className="mt-3.5 flex items-center gap-2 rounded-2xl bg-emerald-50 px-3 py-2.5 text-[11px] font-medium text-emerald-900">
                 <ShieldCheck
-                  size={16}
-                  className="mt-0.5 shrink-0 text-emerald-600"
+                  size={15}
+                  className="shrink-0 text-emerald-600"
                   aria-hidden="true"
                 />
-                <p>
+                <span className="truncate">
                   {isTamil
-                    ? 'உங்கள் ஒதுக்கப்பட்ட பேருந்து மட்டுமே தெரியும் · பயண GPS 7 நாட்களில் நீக்கப்படும்.'
-                    : 'Only your allocated bus is visible · Trip-only GPS deleted after 7 days.'}{' '}
+                    ? 'பயண GPS 7 நாட்களில் நீக்கப்படும்.'
+                    : 'Trip-only GPS · Auto-deleted after 7 days.'}{' '}
                   <Link
                     href="/privacy"
                     className="font-bold text-emerald-700 underline underline-offset-2"
                   >
                     Privacy
                   </Link>
-                </p>
+                </span>
               </div>
             </div>
           </div>
         </section>
 
         {/* ============================================================
-            3. EXPANDED DETAIL CANVAS (Always Mounted & Visible)
+            3. DETAIL SECTIONS (Stops, Alerts, Parent Share, Bus Change)
         ============================================================ */}
         <section
-          aria-label="Route stops, alerts, and parent sharing"
+          aria-label="Route stops, alerts, parent share, and bus requests"
           className="bg-[#f5f8f7] px-4 py-8 sm:px-6 md:py-10"
         >
           <div className="mx-auto max-w-6xl">
-            {/* Section jump bar on desktop */}
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#6c1d45]">
-                  {isTamil ? 'பயண விவரங்கள்' : 'Commute Workspace'}
-                </p>
-                <h2 className="mt-0.5 text-2xl font-extrabold tracking-[-0.04em] text-slate-950">
-                  {getRouteDisplayName(selectedRoute)} · {selectedRoute.stops.length} Stops
-                </h2>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => scrollToSection('stops')}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
-                    activeTab === 'stops'
-                      ? 'bg-[#6c1d45] text-white'
-                      : 'bg-white text-slate-700 shadow-sm hover:bg-slate-100'
-                  }`}
-                >
-                  {isTamil ? 'நிறுத்தங்கள்' : 'Route Stops'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollToSection('alerts')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
-                    activeTab === 'alerts'
-                      ? 'bg-[#6c1d45] text-white'
-                      : 'bg-white text-slate-700 shadow-sm hover:bg-slate-100'
-                  }`}
-                >
-                  <span>{isTamil ? 'அறிவிப்புகள்' : 'Bus Alerts'}</span>
-                  {alertBadgeCount > 0 && (
-                    <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
-                      {alertBadgeCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollToSection('share')}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
-                    activeTab === 'share'
-                      ? 'bg-[#6c1d45] text-white'
-                      : 'bg-white text-slate-700 shadow-sm hover:bg-slate-100'
-                  }`}
-                >
-                  {isTamil ? 'பெற்றோர் பகிர்வு' : 'Parent Share'}
-                </button>
-              </div>
-            </div>
-
             <div className="grid gap-6 lg:grid-cols-12">
-              {/* LEFT COLUMN: ROUTE STOP TIMELINE */}
-              <div id="student-stops" className="scroll-mt-6 lg:col-span-7">
-                <div className="rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-                  <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+              {/* LEFT COLUMN: STOP TIMELINE + REQUEST ANOTHER BUS */}
+              <div className="space-y-6 lg:col-span-7">
+                <div
+                  id="student-stops"
+                  className="scroll-mt-6 rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6"
+                >
+                  <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
-                      <h3 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
-                        {isTamil ? 'வழித்தட நிறுத்தங்கள்' : 'Route Stop Timeline'}
-                      </h3>
+                      <h2 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
+                        {isTamil ? 'வழித்தட நிறுத்தங்கள்' : 'Stop Timeline'}
+                      </h2>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        {selectedRoute.stops.length} stops · Tap any stop to set it as your boarding stop
+                        {allocatedRoute.stops.length} stops ·{' '}
+                        {allocatedRoute.totalDistanceKm.toFixed(1)} km
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-xl bg-[#f5f8f7] px-3 py-1.5 text-xs font-bold tabular-eta text-slate-800">
-                        {selectedRoute.totalDistanceKm.toFixed(1)} km
-                      </span>
+                    {selectedStop && (
                       <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
                         <MapPin size={13} aria-hidden="true" />
-                        {selectedStop?.name ?? 'Your stop'}
+                        {selectedStop.name}
                       </span>
-                    </div>
+                    )}
                   </div>
 
                   <div data-testid="stop-timeline">
@@ -1087,61 +1423,201 @@ export function StudentPortal() {
                     />
                   </div>
 
-                  {/* Driver & Vehicle Meta Footer */}
-                  <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl bg-[#f5f8f7] p-4 text-xs sm:grid-cols-3">
+                  <div className="mt-5 grid grid-cols-3 gap-3 rounded-2xl bg-[#f5f8f7] p-3.5 text-xs">
                     <div className="flex items-center gap-2 text-slate-600">
-                      <Bus size={15} className="shrink-0 text-[#6c1d45]" aria-hidden="true" />
+                      <Bus
+                        size={14}
+                        className="shrink-0 text-[#6c1d45]"
+                        aria-hidden="true"
+                      />
                       <div className="min-w-0">
-                        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
                           Bus
                         </span>
                         <span className="block truncate font-bold text-slate-900">
-                          {assignedBus?.code ?? 'Assigned'}
+                          {allocatedBus?.code ?? '—'}
                         </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 text-slate-600">
-                      <User size={15} className="shrink-0 text-[#6c1d45]" aria-hidden="true" />
+                      <User
+                        size={14}
+                        className="shrink-0 text-[#6c1d45]"
+                        aria-hidden="true"
+                      />
                       <div className="min-w-0">
-                        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
                           Driver
                         </span>
                         <span className="block truncate font-bold text-slate-900">
-                          {assignedDriver?.name ?? 'Assigned Driver'}
+                          {assignedDriver?.name ?? '—'}
                         </span>
                       </div>
                     </div>
-                    <div className="col-span-2 flex items-center gap-2 text-slate-600 sm:col-span-1">
-                      <Clock size={15} className="shrink-0 text-[#6c1d45]" aria-hidden="true" />
+                    <div className="flex items-center gap-2 text-slate-600">
+                      <Clock
+                        size={14}
+                        className="shrink-0 text-[#6c1d45]"
+                        aria-hidden="true"
+                      />
                       <div className="min-w-0">
-                        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <span className="block text-[10px] font-bold uppercase text-slate-400">
                           Departure
                         </span>
                         <span className="block truncate font-bold tabular-eta text-slate-900">
-                          {selectedRoute.startTime}
+                          {allocatedRoute.startTime}
                         </span>
                       </div>
                     </div>
                   </div>
                 </div>
+
+                {/* REQUEST ANOTHER BUS CARD */}
+                <section
+                  id="student-request"
+                  data-testid="bus-change-request-card"
+                  className="scroll-mt-6 rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6"
+                >
+                  <div className="mb-4 flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
+                        {isTamil ? 'வேறு பேருந்து கோரிக்கை' : 'Request another bus'}
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {isTamil
+                          ? 'நிர்வாக ஒப்புதலுடன் தற்காலிக பேருந்து மாற்றம்.'
+                          : 'Submit a bus change request for Transport Admin approval.'}
+                      </p>
+                    </div>
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#6c1d45]/10 text-[#6c1d45]">
+                      <ArrowRightLeft size={18} aria-hidden="true" />
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleSubmitBusRequest} className="space-y-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="request-route-select"
+                          className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
+                        >
+                          Requested Route / Bus
+                        </label>
+                        <select
+                          id="request-route-select"
+                          value={requestedRouteId}
+                          onChange={(e) => setRequestedRouteId(e.target.value)}
+                          className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 focus:border-[#6c1d45] focus:bg-white focus:outline-none"
+                        >
+                          {requestableRoutes.map((route) => {
+                            const bus = state.buses.find(
+                              (b) => b.id === route.assignedBusId,
+                            );
+                            return (
+                              <option key={route.id} value={route.id}>
+                                {getRouteOptionLabel(route)}
+                                {bus ? ` · ${bus.code}` : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="request-travel-date"
+                          className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
+                        >
+                          Travel Date
+                        </label>
+                        <input
+                          id="request-travel-date"
+                          type="date"
+                          value={travelDate}
+                          onChange={(e) => setTravelDate(e.target.value)}
+                          className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 focus:border-[#6c1d45] focus:bg-white focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="request-reason-input"
+                        className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
+                      >
+                        Reason
+                      </label>
+                      <input
+                        id="request-reason-input"
+                        type="text"
+                        maxLength={140}
+                        value={requestReason}
+                        onChange={(e) => setRequestReason(e.target.value)}
+                        placeholder="Short reason for travel on another bus"
+                        className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-semibold text-slate-900 focus:border-[#6c1d45] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-4 text-xs font-extrabold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
+                    >
+                      <Send size={14} aria-hidden="true" />
+                      <span>Submit Bus Request</span>
+                    </button>
+                  </form>
+
+                  {myRequests.length > 0 && (
+                    <div className="mt-5 border-t border-slate-100 pt-4">
+                      <h3 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                        Submitted Requests
+                      </h3>
+                      <ul className="mt-2.5 space-y-2">
+                        {myRequests.map((req) => {
+                          const targetRoute = state.routes.find(
+                            (r) => r.id === req.requestedRouteId,
+                          );
+                          const pill = getRequestStatusPill(req.status);
+                          return (
+                            <li
+                              key={req.id}
+                              className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-[#f5f8f7] px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-bold text-slate-900">
+                                  {targetRoute
+                                    ? getRouteDisplayName(targetRoute)
+                                    : req.requestedRouteId}
+                                </p>
+                                <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                  {req.travelDate} · {req.reason}
+                                </p>
+                              </div>
+                              <span
+                                className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-extrabold ${pill.className}`}
+                              >
+                                {pill.label}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+                </section>
               </div>
 
-              {/* RIGHT COLUMN: SMART ALERTS + PARENT SHARE */}
+              {/* RIGHT COLUMN: ALERTS + PARENT SHARE */}
               <div className="space-y-6 lg:col-span-5">
                 {/* BUS ALERTS CARD */}
                 <section
                   id="student-alerts"
                   className="scroll-mt-6 rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6"
                 >
-                  <div className="mb-4 flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
-                        {isTamil ? 'பேருந்து அறிவிப்புகள்' : 'Bus Alerts'}
-                      </h3>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        Only meaningful trip alerts — zero spam notifications.
-                      </p>
-                    </div>
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <h2 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
+                      {isTamil ? 'பேருந்து அறிவிப்புகள்' : 'Bus Alerts'}
+                    </h2>
                     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#6c1d45]/10 text-[#6c1d45]">
                       <BellRing size={19} aria-hidden="true" />
                     </span>
@@ -1150,26 +1626,28 @@ export function StudentPortal() {
                   <div className="space-y-2.5">
                     <TurnSignalToggle
                       label="Bus started"
-                      description="Alert when your bus leaves the first stop."
-                      checked={notifications.tripStarted}
+                      description="When your bus leaves the first stop."
+                      checked={localNotifications.tripStarted}
                       onChange={(val) => handleToggleAlert('tripStarted', val)}
                     />
                     <TurnSignalToggle
                       label="10 min from my stop"
-                      description={`Alert when the bus is 10 min from ${selectedStop?.name ?? 'your stop'}.`}
-                      checked={notifications.approaching10m}
-                      onChange={(val) => handleToggleAlert('approaching10m', val)}
+                      description={`Approaching ${selectedStop?.name ?? 'your stop'}.`}
+                      checked={localNotifications.approaching10m}
+                      onChange={(val) =>
+                        handleToggleAlert('approaching10m', val)
+                      }
                     />
                     <TurnSignalToggle
                       label="Delay > 10 min"
-                      description="Alert immediately if a traffic or weather delay exceeds 10 minutes."
-                      checked={notifications.delayOver10m}
+                      description="Traffic or weather delays."
+                      checked={localNotifications.delayOver10m}
                       onChange={(val) => handleToggleAlert('delayOver10m', val)}
                     />
                     <TurnSignalToggle
                       label="Route change / breakdown"
-                      description="Urgent transport office notices and breakdown alerts."
-                      checked={notifications.routeChange}
+                      description="Transport office notices."
+                      checked={localNotifications.routeChange}
                       onChange={(val) => handleToggleAlert('routeChange', val)}
                     />
                   </div>
@@ -1177,28 +1655,28 @@ export function StudentPortal() {
                   <button
                     type="button"
                     onClick={() => void handleEnablePush()}
-                    className={`mt-4 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-extrabold transition-colors ${
+                    className={`mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-extrabold transition-colors ${
                       pushPermission === 'granted'
                         ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                        : 'bg-slate-950 text-white shadow-lg shadow-slate-950/15 hover:bg-slate-800'
+                        : 'bg-slate-950 text-white hover:bg-slate-800'
                     }`}
                   >
                     <Bell size={15} aria-hidden="true" />
                     <span>
                       {pushPermission === 'granted'
-                        ? 'Web Push Notifications Enabled'
+                        ? 'Push Alerts Enabled'
                         : pushPermission === 'denied'
-                          ? 'Browser Notifications Blocked (Retry)'
-                          : 'Enable Web Push Notifications'}
+                          ? 'Notifications Blocked (Retry)'
+                          : 'Enable Push Alerts'}
                     </span>
                   </button>
 
-                  {/* Recent Route Notices & Updates */}
-                  {(routeNotices.length > 0 || routeNotifications.length > 0) && (
+                  {(routeNotices.length > 0 ||
+                    routeNotifications.length > 0) && (
                     <div className="mt-5 border-t border-slate-100 pt-4">
-                      <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">
-                        Recent Route Updates
-                      </h4>
+                      <h3 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                        Recent Updates
+                      </h3>
                       <ul className="mt-2.5 space-y-2">
                         {routeNotices.slice(0, 2).map((notice) => (
                           <li
@@ -1213,7 +1691,7 @@ export function StudentPortal() {
                                 {formatShortTime(notice.createdAt)}
                               </span>
                             </div>
-                            <p className="mt-1 leading-relaxed text-slate-600">
+                            <p className="mt-1 text-slate-600">
                               {notice.message}
                             </p>
                           </li>
@@ -1231,7 +1709,9 @@ export function StudentPortal() {
                                 {formatShortTime(entry.sentAt)}
                               </span>
                             </div>
-                            <p className="mt-0.5 text-slate-600">{entry.body}</p>
+                            <p className="mt-0.5 text-slate-600">
+                              {entry.body}
+                            </p>
                           </li>
                         ))}
                       </ul>
@@ -1239,18 +1719,18 @@ export function StudentPortal() {
                   )}
                 </section>
 
-                {/* PARENT READ-ONLY SHARE CARD */}
+                {/* PARENT SHARE CARD */}
                 <section
                   id="student-share"
                   className="scroll-mt-6 rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6"
                 >
-                  <div className="mb-4 flex items-start justify-between gap-3">
+                  <div className="mb-4 flex items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
-                        {isTamil ? 'பெற்றோர் பகிர்வு' : 'Parent Read-Only Share'}
-                      </h3>
+                      <h2 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
+                        {isTamil ? 'பெற்றோர் பகிர்வு' : 'Parent Share'}
+                      </h2>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        Parents enter this 6-character code at /parent — no college email needed.
+                        Read-only invite code for /parent.
                       </p>
                     </div>
                     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
@@ -1258,32 +1738,37 @@ export function StudentPortal() {
                     </span>
                   </div>
 
-                  {/* Active Invite Code Display */}
                   <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#6c1d45]/15 bg-[#6c1d45]/5 px-4 py-3.5">
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#6c1d45]">
-                        Active Invite Code
+                        Invite Code
                       </p>
                       <p
                         data-testid="parent-invite-code"
                         className="mt-0.5 text-2xl font-extrabold tracking-[0.22em] tabular-eta text-slate-950"
                       >
-                        {displayedInviteCode}
+                        {displayedInviteCode ?? '------'}
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyCode()}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-bold text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
-                    >
-                      {copiedCode ? (
-                        <Check size={14} className="text-emerald-600" aria-hidden="true" />
-                      ) : (
-                        <Copy size={14} aria-hidden="true" />
-                      )}
-                      <span>{copiedCode ? 'Copied' : 'Copy'}</span>
-                    </button>
+                    {displayedInviteCode && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCode()}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-bold text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
+                      >
+                        {copiedCode ? (
+                          <Check
+                            size={14}
+                            className="text-emerald-600"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Copy size={14} aria-hidden="true" />
+                        )}
+                        <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="mt-3.5 flex flex-col gap-2 sm:flex-row">
@@ -1291,24 +1776,34 @@ export function StudentPortal() {
                       type="button"
                       data-testid="generate-parent-code"
                       onClick={handleGenerateParentCode}
-                      className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-4 text-xs font-extrabold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
+                      className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-4 text-xs font-extrabold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
                     >
                       <KeyRound size={15} aria-hidden="true" />
-                      <span>Generate Parent Invite Code</span>
+                      <span>
+                        {displayedInviteCode
+                          ? 'Regenerate Code'
+                          : 'Generate Parent Invite Code'}
+                      </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyShareLink()}
-                      className="flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-4 text-xs font-extrabold text-slate-700 transition-colors hover:bg-slate-200"
-                    >
-                      {copiedLink ? (
-                        <Check size={15} className="text-emerald-600" aria-hidden="true" />
-                      ) : (
-                        <Share2 size={15} aria-hidden="true" />
-                      )}
-                      <span>{copiedLink ? 'Link Copied' : 'Copy Link'}</span>
-                    </button>
+                    {displayedInviteCode && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyShareLink()}
+                        className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-4 text-xs font-extrabold text-slate-700 transition-colors hover:bg-slate-200"
+                      >
+                        {copiedLink ? (
+                          <Check
+                            size={15}
+                            className="text-emerald-600"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Share2 size={15} aria-hidden="true" />
+                        )}
+                        <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+                      </button>
+                    )}
                   </div>
                 </section>
               </div>
@@ -1316,7 +1811,7 @@ export function StudentPortal() {
           </div>
         </section>
 
-        {/* Mobile Fixed Bottom Navigation */}
+        {/* Mobile Bottom Navigation */}
         <nav
           aria-label="Student portal navigation"
           className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/90 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
@@ -1326,7 +1821,12 @@ export function StudentPortal() {
               [
                 { id: 'status', label: 'Map', icon: MapIcon },
                 { id: 'stops', label: 'Stops', icon: Route },
-                { id: 'alerts', label: 'Alerts', icon: Bell, badge: alertBadgeCount },
+                {
+                  id: 'alerts',
+                  label: 'Alerts',
+                  icon: Bell,
+                  badge: alertBadgeCount,
+                },
                 { id: 'share', label: 'Share', icon: Share2 },
               ] as const
             ).map((item) => {
@@ -1358,9 +1858,9 @@ export function StudentPortal() {
       </main>
 
       <AppFooter
-        collegeName={COLLEGE_NAME}
+        collegeName={CAMPUS_NAME}
         privacyHref="/privacy"
-        transportContact={TRANSPORT_CONTACT}
+        transportContact={TRANSPORT_OFFICE_CONTACT}
       />
     </div>
   );

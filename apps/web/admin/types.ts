@@ -1,7 +1,13 @@
 import type { BusRoute, DelayReason, Trip } from '@bus-track/shared';
 import type { BusMarkerState, BusStatus, MapStopPoint } from '@bus-track/ui';
 
-export type AdminTabId = 'fleet' | 'routes' | 'notices' | 'assignments' | 'reports';
+export type AdminTabId =
+  | 'fleet'
+  | 'routes'
+  | 'assignments'
+  | 'students'
+  | 'notices'
+  | 'reports';
 
 export function mapTripToStatusBadge(trip: Trip | undefined): {
   status: BusStatus;

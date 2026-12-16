@@ -11,12 +11,15 @@ import React, {
 import { onAuthStateChanged, signInWithPopup, signOut as fbSignOut } from 'firebase/auth';
 import { collection, doc, onSnapshot, setDoc, arrayUnion } from 'firebase/firestore';
 import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
   getDemoStore,
+  isPsgCollegeEmail,
   type Bus,
   type BusRoute,
   type DemoStore,
   type DemoStoreState,
   type DriverProfile,
+  type GeoPoint,
   type Notice,
   type Trip,
   type UserProfile,
@@ -32,13 +35,28 @@ export interface ToastItem {
   createdAt: number;
 }
 
+export interface SessionInfo {
+  email: string;
+  name: string;
+  role: UserRole;
+  rememberMe: boolean;
+}
+
 export interface BusDataContextValue {
   state: DemoStoreState;
   store: DemoStore;
   ready: boolean;
   isDemoMode: boolean;
   firebaseConnected: boolean;
+  session: SessionInfo | null;
   currentUser: UserProfile | null;
+  userLocation: GeoPoint | null;
+  refreshUserLocation: () => void;
+  signInWithCollegeEmail: (
+    email: string,
+    rememberMe: boolean,
+    roleOverride?: UserRole
+  ) => { ok: true; role: UserRole } | { ok: false; error: string };
   signInAsRole: (role: UserRole) => void;
   signInWithGoogle: () => Promise<void>;
   signOut: () => void;
@@ -48,7 +66,43 @@ export interface BusDataContextValue {
   requestNotificationPermission: () => Promise<NotificationPermission | 'unsupported'>;
 }
 
-const SESSION_ROLE_KEY = 'bus-track-active-role-v1';
+const SESSION_KEY = 'psgitech-session-v2';
+
+function deriveNameFromEmail(email: string): string {
+  const local = email.split('@')[0] ?? 'User';
+  return local
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function readStoredSession(): SessionInfo | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      window.localStorage.getItem(SESSION_KEY) ??
+      window.sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SessionInfo>;
+    if (
+      parsed &&
+      typeof parsed.email === 'string' &&
+      typeof parsed.role === 'string' &&
+      ['student', 'parent', 'driver', 'admin'].includes(parsed.role)
+    ) {
+      return {
+        email: parsed.email,
+        name: parsed.name || deriveNameFromEmail(parsed.email),
+        role: parsed.role as UserRole,
+        rememberMe: Boolean(parsed.rememberMe),
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 const BusDataContext = createContext<BusDataContextValue | null>(null);
 
@@ -56,11 +110,26 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
   const store = useMemo(() => getDemoStore(), []);
   const [state, setState] = useState<DemoStoreState>(() => store.getState());
   const [ready, setReady] = useState(false);
-  const [activeRole, setActiveRole] = useState<UserRole | null>(null);
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [userLocation, setUserLocation] = useState<GeoPoint | null>(null);
   const [firebaseConnected, setFirebaseConnected] = useState(false);
   const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const isDemoMode = isDemoModeEnabled();
+
+  const refreshUserLocation = useCallback(() => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserLocation({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        });
+      },
+      () => undefined,
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 15_000 }
+    );
+  }, []);
 
   useEffect(() => {
     setState(store.getState());
@@ -69,18 +138,33 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (typeof window !== 'undefined') {
-      const saved = window.localStorage.getItem(SESSION_ROLE_KEY) as UserRole | null;
-      if (saved && ['student', 'parent', 'driver', 'admin'].includes(saved)) {
-        setActiveRole(saved);
+      const restored = readStoredSession();
+      if (restored) {
+        setSession(restored);
       }
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => undefined);
       }
     }
 
+    // Track user's live current location for the map
+    let geoWatchId: number | null = null;
+    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+      refreshUserLocation();
+      geoWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          setUserLocation({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          });
+        },
+        () => undefined,
+        { enableHighAccuracy: true, maximumAge: 15_000, timeout: 15_000 }
+      );
+    }
+
     const unsubs: Array<() => void> = [unsubDemo];
 
-    // Auto-connect Firebase Auth + live Cloud Firestore listeners when configured & live mode enabled
     const fb = getFirebaseClient();
     if (fb && !isDemoMode) {
       setFirebaseConnected(true);
@@ -104,9 +188,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
               updatedAt: Date.now(),
             }));
           },
-          () => {
-            // Silently keep DemoStore snapshot if unauthenticated or offline
-          }
+          () => undefined
         );
         unsubs.push(unsubCol);
       };
@@ -120,16 +202,44 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
 
     setReady(true);
     return () => {
+      if (
+        geoWatchId !== null &&
+        typeof navigator !== 'undefined' &&
+        'geolocation' in navigator
+      ) {
+        navigator.geolocation.clearWatch(geoWatchId);
+      }
       for (const unsub of unsubs) {
         unsub();
       }
     };
-  }, [isDemoMode, store]);
+  }, [isDemoMode, refreshUserLocation, store]);
 
   const currentUser = useMemo<UserProfile | null>(() => {
-    if (!activeRole) return null;
-    return state.users.find((u) => u.role === activeRole) ?? null;
-  }, [activeRole, state.users]);
+    if (!session) return null;
+    const alloc = store.getStudentAllocation(session.email);
+    const existing = state.users.find(
+      (u) => u.email?.toLowerCase() === session.email.toLowerCase()
+    );
+    if (existing) {
+      return {
+        ...existing,
+        routeId: alloc?.routeId ?? existing.routeId,
+        stopId: alloc?.stopId ?? existing.stopId,
+      };
+    }
+    return {
+      uid: `uid-${session.email.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+      role: session.role,
+      name: alloc?.studentName || session.name,
+      email: session.email,
+      routeId: alloc?.routeId ?? null,
+      stopId: alloc?.stopId ?? null,
+      notifications: { ...DEFAULT_NOTIFICATION_PREFERENCES },
+      locale: 'en',
+      createdAt: Date.now(),
+    };
+  }, [session, state.users, store]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -146,59 +256,113 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
         createdAt: Date.now(),
       };
       setToasts((prev) => [item, ...prev].slice(0, 4));
-
-      if (
-        typeof window !== 'undefined' &&
-        'Notification' in window &&
-        window.Notification.permission === 'granted'
-      ) {
-        try {
-          new window.Notification(msg.title, {
-            body: msg.body,
-            icon: '/icons/bus-192.svg',
-          });
-        } catch {
-          // Fallback to in-app toast only
-        }
-      }
-
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 6000);
+      }, 5000);
     },
     []
   );
 
-  const signInAsRole = useCallback((role: UserRole) => {
-    setActiveRole(role);
+  const persistSession = useCallback((info: SessionInfo) => {
+    setSession(info);
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(SESSION_ROLE_KEY, role);
+      window.localStorage.removeItem(SESSION_KEY);
+      window.sessionStorage.removeItem(SESSION_KEY);
+      if (info.rememberMe) {
+        window.localStorage.setItem(SESSION_KEY, JSON.stringify(info));
+      } else {
+        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(info));
+      }
     }
   }, []);
+
+  const signInWithCollegeEmail = useCallback(
+    (
+      rawEmail: string,
+      rememberMe: boolean,
+      roleOverride?: UserRole
+    ): { ok: true; role: UserRole } | { ok: false; error: string } => {
+      const email = rawEmail.trim().toLowerCase();
+      if (!isPsgCollegeEmail(email)) {
+        return {
+          ok: false,
+          error: 'Only @psgitech.ac.in college email addresses are allowed.',
+        };
+      }
+
+      let role: UserRole = roleOverride ?? 'student';
+      if (!roleOverride) {
+        const matchedDriver = state.drivers.find(
+          (d) => d.email.toLowerCase() === email
+        );
+        if (email === 'admin@psgitech.ac.in' || email.startsWith('transport@')) {
+          role = 'admin';
+        } else if (matchedDriver || email.startsWith('driver')) {
+          role = 'driver';
+        } else {
+          role = 'student';
+        }
+      }
+
+      const info: SessionInfo = {
+        email,
+        name: deriveNameFromEmail(email),
+        role,
+        rememberMe,
+      };
+      persistSession(info);
+      return { ok: true, role };
+    },
+    [persistSession, state.drivers]
+  );
+
+  const signInAsRole = useCallback(
+    (role: UserRole) => {
+      const email =
+        role === 'admin'
+          ? 'admin@psgitech.ac.in'
+          : role === 'driver'
+          ? 'driver@psgitech.ac.in'
+          : role === 'parent'
+          ? 'parent@psgitech.ac.in'
+          : 'student@psgitech.ac.in';
+      persistSession({
+        email,
+        name: deriveNameFromEmail(email),
+        role,
+        rememberMe: true,
+      });
+    },
+    [persistSession]
+  );
 
   const signInWithGoogle = useCallback(async () => {
     const fb = getFirebaseClient();
     if (fb && !isDemoMode) {
-      await signInWithPopup(fb.auth, fb.googleProvider);
-      setActiveRole('student');
-      return;
+      const cred = await signInWithPopup(fb.auth, fb.googleProvider);
+      const email = cred.user.email ?? '';
+      if (!isPsgCollegeEmail(email)) {
+        await fbSignOut(fb.auth);
+        pushToast({
+          title: 'College email required',
+          body: 'Please sign in with your @psgitech.ac.in account.',
+          severity: 'alert',
+        });
+        return;
+      }
+      signInWithCollegeEmail(email, true);
     }
-    signInAsRole('student');
-    pushToast({
-      title: 'Signed in as demo student',
-      body: 'Connected with Anna Engineering College demo account.',
-      severity: 'info',
-    });
-  }, [isDemoMode, pushToast, signInAsRole]);
+  }, [isDemoMode, pushToast, signInWithCollegeEmail]);
 
   const signOut = useCallback(() => {
     const fb = getFirebaseClient();
     if (fb && !isDemoMode) {
       void fbSignOut(fb.auth);
     }
-    setActiveRole(null);
+    setSession(null);
     if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(SESSION_ROLE_KEY);
+      window.localStorage.removeItem(SESSION_KEY);
+      window.sessionStorage.removeItem(SESSION_KEY);
     }
   }, [isDemoMode]);
 
@@ -235,7 +399,11 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       ready,
       isDemoMode,
       firebaseConnected,
+      session,
       currentUser,
+      userLocation,
+      refreshUserLocation,
+      signInWithCollegeEmail,
       signInAsRole,
       signInWithGoogle,
       signOut,
@@ -250,7 +418,11 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       ready,
       isDemoMode,
       firebaseConnected,
+      session,
       currentUser,
+      userLocation,
+      refreshUserLocation,
+      signInWithCollegeEmail,
       signInAsRole,
       signInWithGoogle,
       signOut,
@@ -267,35 +439,33 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed top-4 right-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
+          className="fixed bottom-5 right-5 z-50 flex w-[min(340px,calc(100vw-2rem))] flex-col gap-2"
         >
           {toasts.map((toast) => {
             const borderTone =
               toast.severity === 'alert'
-                ? 'border-status-alert'
+                ? 'border-rose-300'
                 : toast.severity === 'delay'
-                ? 'border-status-delayed'
-                : 'border-amber-bus';
+                ? 'border-amber-300'
+                : 'border-emerald-300';
             return (
               <div
                 key={toast.id}
                 role="status"
-                className={`rounded-card border bg-surface p-3 text-charcoal dark:bg-asphalt dark:text-road-white ${borderTone}`}
+                className={`rounded-2xl border bg-white p-3.5 text-slate-950 shadow-xl shadow-slate-900/15 ${borderTone}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="font-display text-sm font-semibold">{toast.title}</p>
-                    <p className="mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]">
-                      {toast.body}
-                    </p>
+                    <p className="text-sm font-bold">{toast.title}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">{toast.body}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => dismissToast(toast.id)}
-                    aria-label="Dismiss notification"
-                    className="rounded px-1.5 py-0.5 text-xs font-medium text-ink-muted hover:text-charcoal dark:hover:text-road-white"
+                    aria-label="Close"
+                    className="rounded-lg px-2 py-0.5 text-xs font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-800"
                   >
-                    Close
+                    ✕
                   </button>
                 </div>
               </div>
