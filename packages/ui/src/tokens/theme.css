@@ -106,7 +106,6 @@
 
 .bus-road-dash-track {
   animation: bus-road-dashes 0.7s linear infinite;
-  will-change: transform;
 }
 
 .bus-wheel-rotate {

@@ -59,8 +59,8 @@ test.describe('Admin Dashboard, Privacy Policy & Runtime Design Audit', () => {
 
     const uniqueNotice = 'Heavy rain near Sholinganallur — expect 10 min delay';
     const noticeInput = await firstVisible([
-      page.getByLabel(/notice|message|announcement/i),
       page.getByTestId('notice-message-input'),
+      page.getByRole('textbox', { name: /notice message|message|announcement/i }),
       page.getByPlaceholder(/notice|message|announcement/i),
     ]);
     await noticeInput.fill(uniqueNotice);
@@ -101,10 +101,10 @@ test.describe('Admin Dashboard, Privacy Policy & Runtime Design Audit', () => {
     const routesEditor = await firstVisible([
       page.getByTestId('admin-routes-editor'),
       page.getByRole('region', { name: /routes|stops/i }),
-      page.getByText(/OMR Express/i),
+      page.getByText(/OMR.*Express/i),
     ]);
     await expect(routesEditor).toBeVisible();
-    await expect(page.locator('body')).toContainText(/OMR Express/i);
+    await expect(page.locator('body')).toContainText(/OMR.*Express/i);
 
     errors.assertZeroErrors();
   });

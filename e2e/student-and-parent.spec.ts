@@ -42,8 +42,8 @@ test.describe('Landing, Student & Parent Journeys', () => {
 
     // Select Route 1: OMR Express (supports <select> or clickable route buttons/tabs)
     const routeSelect = page
-      .getByLabel(/route/i)
-      .or(page.getByTestId('route-select'))
+      .getByTestId('route-select')
+      .or(page.getByRole('combobox', { name: /route/i }))
       .first();
     if (await routeSelect.isVisible().catch(() => false)) {
       const tag = await routeSelect.evaluate((el) => el.tagName.toLowerCase());

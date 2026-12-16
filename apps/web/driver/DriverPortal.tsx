@@ -1004,7 +1004,7 @@ export function DriverPortal() {
                   stopLabel="Trip Running — Live GPS Active"
                   subtitle={
                     isGpsSharingLive
-                      ? 'Broadcasting live route position — tap End Trip below when parked'
+                      ? 'Broadcasting live route position to students and parents'
                       : 'Tap once when safely stopped to begin live GPS broadcast'
                   }
                 />

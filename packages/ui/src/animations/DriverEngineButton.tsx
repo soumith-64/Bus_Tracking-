@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React from 'react';
+import { motion, useAnimate, useReducedMotion } from 'motion/react';
 import { Play, Square } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -27,30 +27,28 @@ export function DriverEngineButton({
   className,
 }: DriverEngineButtonProps) {
   const prefersReduced = useReducedMotion();
-  const [shakeCount, setShakeCount] = useState(0);
+  const [scope, animate] = useAnimate<HTMLButtonElement>();
 
   const handleClick = () => {
     if (disabled || isLoading) return;
-    if (!isRunning && !prefersReduced) {
-      setShakeCount((c) => c + 1);
+    if (!isRunning && !prefersReduced && scope.current) {
+      void animate(
+        scope.current,
+        { x: [0, -3, 3, -2, 2, 0] },
+        { duration: 0.3, ease: [0.22, 1, 0.36, 1] },
+      );
     }
     onToggle();
   };
 
   return (
     <motion.button
-      key={shakeCount}
+      ref={scope}
       type="button"
       disabled={disabled || isLoading}
       aria-pressed={isRunning}
       onClick={handleClick}
       whileTap={prefersReduced || disabled ? undefined : { scale: 0.97 }}
-      animate={
-        shakeCount > 0 && !prefersReduced
-          ? { x: [0, -3, 3, -2, 2, 0] }
-          : undefined
-      }
-      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
       className={clsx(
         'relative flex w-full min-h-[76px] flex-col items-center justify-center overflow-hidden rounded-card border-2 px-6 py-4 text-center transition-colors select-none',
         isRunning

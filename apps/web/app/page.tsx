@@ -80,9 +80,12 @@ export default function HomePage() {
         <PageTransition>
           <section className="mb-8">
             <h1 className="font-display text-3xl font-bold tracking-tight text-charcoal sm:text-4xl dark:text-road-white">
-              Know where your college bus is before stepping outside.
+              Smart College Bus Tracking
             </h1>
-            <p className="mt-3 max-w-2xl text-base text-ink-muted dark:text-[#C9C5BC]">
+            <p className="mt-2 font-display text-xl font-semibold text-charcoal dark:text-amber-bus">
+              Know where your college bus is before stepping outside.
+            </p>
+            <p className="mt-2 max-w-2xl text-base text-ink-muted dark:text-[#C9C5BC]">
               One clear bus status, one live arrival ETA, and alerts only when something changes.
               Built for {COLLEGE_NAME} by Team Winter Warriors.
             </p>
