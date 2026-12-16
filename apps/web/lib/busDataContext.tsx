@@ -8,15 +8,21 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { signInWithPopup } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signOut as fbSignOut } from 'firebase/auth';
+import { collection, doc, onSnapshot, setDoc, arrayUnion } from 'firebase/firestore';
 import {
   getDemoStore,
+  type Bus,
+  type BusRoute,
   type DemoStore,
   type DemoStoreState,
+  type DriverProfile,
+  type Notice,
+  type Trip,
   type UserProfile,
   type UserRole,
 } from '@bus-track/shared';
-import { getFirebaseClient, isDemoModeEnabled } from './firebase';
+import { getFcmWebToken, getFirebaseClient, isDemoModeEnabled } from './firebase';
 
 export interface ToastItem {
   id: string;
@@ -31,6 +37,7 @@ export interface BusDataContextValue {
   store: DemoStore;
   ready: boolean;
   isDemoMode: boolean;
+  firebaseConnected: boolean;
   currentUser: UserProfile | null;
   signInAsRole: (role: UserRole) => void;
   signInWithGoogle: () => Promise<void>;
@@ -50,12 +57,14 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<DemoStoreState>(() => store.getState());
   const [ready, setReady] = useState(false);
   const [activeRole, setActiveRole] = useState<UserRole | null>(null);
+  const [firebaseConnected, setFirebaseConnected] = useState(false);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const isDemoMode = isDemoModeEnabled();
 
   useEffect(() => {
     setState(store.getState());
-    const unsub = store.subscribe((next) => {
+    const unsubDemo = store.subscribe((next) => {
       setState(next);
     });
 
@@ -69,9 +78,53 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
+    const unsubs: Array<() => void> = [unsubDemo];
+
+    // Auto-connect Firebase Auth + live Cloud Firestore listeners when configured & live mode enabled
+    const fb = getFirebaseClient();
+    if (fb && !isDemoMode) {
+      setFirebaseConnected(true);
+
+      const unsubAuth = onAuthStateChanged(fb.auth, (fbUser) => {
+        setFirebaseUid(fbUser ? fbUser.uid : null);
+      });
+      unsubs.push(unsubAuth);
+
+      const attachCollection = <T,>(
+        colName: 'routes' | 'buses' | 'drivers' | 'trips' | 'notices'
+      ) => {
+        const unsubCol = onSnapshot(
+          collection(fb.db, colName),
+          (snap) => {
+            if (snap.empty) return;
+            const docs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) }) as T);
+            setState((prev) => ({
+              ...prev,
+              [colName]: docs,
+              updatedAt: Date.now(),
+            }));
+          },
+          () => {
+            // Silently keep DemoStore snapshot if unauthenticated or offline
+          }
+        );
+        unsubs.push(unsubCol);
+      };
+
+      attachCollection<BusRoute>('routes');
+      attachCollection<Bus>('buses');
+      attachCollection<DriverProfile>('drivers');
+      attachCollection<Trip>('trips');
+      attachCollection<Notice>('notices');
+    }
+
     setReady(true);
-    return unsub;
-  }, [store]);
+    return () => {
+      for (const unsub of unsubs) {
+        unsub();
+      }
+    };
+  }, [isDemoMode, store]);
 
   const currentUser = useMemo<UserProfile | null>(() => {
     if (!activeRole) return null;
@@ -139,25 +192,41 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
   }, [isDemoMode, pushToast, signInAsRole]);
 
   const signOut = useCallback(() => {
+    const fb = getFirebaseClient();
+    if (fb && !isDemoMode) {
+      void fbSignOut(fb.auth);
+    }
     setActiveRole(null);
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(SESSION_ROLE_KEY);
     }
-  }, []);
+  }, [isDemoMode]);
 
   const requestNotificationPermission = useCallback(async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
       return 'unsupported' as const;
     }
-    if (window.Notification.permission === 'granted') {
-      return 'granted' as const;
+    let perm: NotificationPermission = window.Notification.permission;
+    if (perm !== 'granted') {
+      try {
+        perm = await window.Notification.requestPermission();
+      } catch {
+        return 'denied' as const;
+      }
     }
-    try {
-      return await window.Notification.requestPermission();
-    } catch {
-      return 'denied' as const;
+    if (perm === 'granted') {
+      const fcmToken = await getFcmWebToken();
+      const fb = getFirebaseClient();
+      if (fcmToken && fb && firebaseUid) {
+        await setDoc(
+          doc(fb.db, 'users', firebaseUid),
+          { fcmTokens: arrayUnion(fcmToken), updatedAt: Date.now() },
+          { merge: true }
+        ).catch(() => undefined);
+      }
     }
-  }, []);
+    return perm;
+  }, [firebaseUid]);
 
   const value = useMemo<BusDataContextValue>(
     () => ({
@@ -165,6 +234,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       store,
       ready,
       isDemoMode,
+      firebaseConnected,
       currentUser,
       signInAsRole,
       signInWithGoogle,
@@ -179,6 +249,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       store,
       ready,
       isDemoMode,
+      firebaseConnected,
       currentUser,
       signInAsRole,
       signInWithGoogle,

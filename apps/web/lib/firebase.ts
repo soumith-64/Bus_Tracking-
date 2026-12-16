@@ -3,6 +3,7 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator, type Firestore } from 'firebase/firestore';
+import { getMessaging, getToken, isSupported, type Messaging } from 'firebase/messaging';
 
 export interface FirebaseBundle {
   app: FirebaseApp;
@@ -12,6 +13,7 @@ export interface FirebaseBundle {
 }
 
 let cachedBundle: FirebaseBundle | null = null;
+let cachedMessaging: Messaging | null = null;
 
 export function isFirebaseConfigured(): boolean {
   const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
@@ -61,4 +63,31 @@ export function getFirebaseClient(): FirebaseBundle | null {
 
   cachedBundle = { app, auth, db, googleProvider };
   return cachedBundle;
+}
+
+export async function getFcmWebToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const vapidKey = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
+  if (!vapidKey || vapidKey === 'your-web-push-vapid-key') return null;
+  const bundle = getFirebaseClient();
+  if (!bundle) return null;
+
+  try {
+    const supported = await isSupported();
+    if (!supported) return null;
+    if (!cachedMessaging) {
+      cachedMessaging = getMessaging(bundle.app);
+    }
+    const swReg =
+      'serviceWorker' in navigator
+        ? await navigator.serviceWorker.ready.catch(() => undefined)
+        : undefined;
+    const token = await getToken(cachedMessaging, {
+      vapidKey,
+      serviceWorkerRegistration: swReg,
+    });
+    return token || null;
+  } catch {
+    return null;
+  }
 }
