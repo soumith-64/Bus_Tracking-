@@ -104,28 +104,28 @@ export default function HomePage() {
                   Sign in with your college Google email, pick your route and boarding stop once,
                   and share a 6-character code with your parent.
                 </p>
-                <div className="flex flex-col gap-3 sm:flex-row">
+                <div className="flex flex-wrap gap-3">
                   <Button
                     variant="primary"
-                    size="lg"
+                    size="md"
+                    rightIcon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}
                     onClick={async () => {
                       await signInWithGoogle();
                       router.push('/student');
                     }}
-                    className="w-full sm:w-auto"
+                    className="whitespace-nowrap"
                   >
-                    Sign in with College Google
-                    <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
+                    Sign in with Google
                   </Button>
                   <Button
                     variant="secondary"
-                    size="lg"
+                    size="md"
                     data-testid="student-demo-signin"
                     onClick={() => {
                       signInAsRole('student');
                       router.push('/student');
                     }}
-                    className="w-full sm:w-auto"
+                    className="whitespace-nowrap"
                   >
                     Open Student Demo
                   </Button>
@@ -156,8 +156,13 @@ export default function HomePage() {
                       placeholder={`Enter code (Demo: ${DEMO_PARENT_CODE})`}
                       className="h-12 flex-1 rounded-control border border-border-warm bg-warm-grey px-3 font-display text-base font-semibold tracking-wider text-charcoal placeholder:font-sans placeholder:font-normal placeholder:tracking-normal dark:border-[#3A3F47] dark:bg-asphalt-deep dark:text-road-white"
                     />
-                    <Button type="submit" variant="charcoal" size="lg">
-                      <KeyRound className="mr-2 h-4 w-4" aria-hidden="true" />
+                    <Button
+                      type="submit"
+                      variant="charcoal"
+                      size="md"
+                      leftIcon={<KeyRound className="h-4 w-4" aria-hidden="true" />}
+                      className="h-12 shrink-0 whitespace-nowrap"
+                    >
                       Track Bus
                     </Button>
                   </div>
