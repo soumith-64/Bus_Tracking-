@@ -2,7 +2,11 @@
   "name": "smart-college-bus-tracking",
   "version": "1.0.0",
   "private": true,
+  "main": "server.js",
   "description": "Smart College Bus Tracking System by Team Winter Warriors",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "workspaces": [
     "packages/*",
     "apps/*",
@@ -11,7 +15,8 @@
   "scripts": {
     "dev": "npm run dev --workspace=apps/web",
     "dev:local": "bash scripts/dev-local.sh",
-    "build": "npm run build --workspace=packages/shared && npm run build --workspace=packages/ui && npm run build --workspace=apps/web && npm run build --workspace=functions",
+    "start": "node server.js",
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=packages/ui && npm run build --workspace=apps/web && node scripts/package-hostinger.mjs && npm run build --workspace=functions",
     "build:hostinger": "npm run build --workspace=packages/shared && npm run build --workspace=packages/ui && npm run build --workspace=apps/web && node scripts/package-hostinger.mjs",
     "lint": "npm run lint --workspace=apps/web && npm run lint --workspace=functions",
     "typecheck": "npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=packages/ui && npm run typecheck --workspace=apps/web && npm run typecheck --workspace=functions",
