@@ -18,13 +18,6 @@
       ]
     },
     {
-      "collectionGroup": "locations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "expireAt", "order": "ASCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "notices",
       "queryScope": "COLLECTION",
       "fields": [
@@ -33,12 +26,5 @@
       ]
     }
   ],
-  "fieldOverrides": [
-    {
-      "collectionGroup": "locations",
-      "fieldPath": "expireAt",
-      "ttl": true,
-      "indexes": []
-    }
-  ]
+  "fieldOverrides": []
 }
