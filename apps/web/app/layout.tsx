@@ -1,44 +1,37 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, Space_Grotesk } from 'next/font/google';
+import { Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import { BusDataProvider } from '@/lib/busDataContext';
 
-const spaceGrotesk = Space_Grotesk({
+const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  weight: ['500', '600', '700'],
-  variable: '--font-space-grotesk',
-  display: 'swap',
-});
-
-const inter = Inter({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-inter',
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-jakarta',
   display: 'swap',
 });
 
 export const metadata: Metadata = {
-  title: 'Smart College Bus Tracking — Team Winter Warriors',
+  title: 'PSGiTech BusTracking — Smart College Bus Tracking',
   description:
-    'Live college bus status, route map, stop ETAs, and instant delay updates for students, parents, drivers, and the transport office.',
+    'Live college bus locations, accurate ETAs, route alerts, and transport operations — Team Winter Warriors.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Bus Tracking',
+    title: 'PSGiTech Bus',
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: '#1F2328',
+  themeColor: '#020617',
   width: 'device-width',
   initialScale: 1,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${spaceGrotesk.variable} ${inter.variable}`}>
-      <body className="min-h-screen bg-warm-grey text-charcoal antialiased dark:bg-asphalt-deep dark:text-road-white">
+    <html lang="en" className={jakarta.variable}>
+      <body className="min-h-screen bg-[#f5f8f7] font-sans text-slate-950 antialiased">
         <BusDataProvider>{children}</BusDataProvider>
       </body>
     </html>

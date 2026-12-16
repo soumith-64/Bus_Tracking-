@@ -48,6 +48,9 @@ export { TurnSignalToggle } from './animations/TurnSignalToggle';
 export type { TurnSignalToggleProps } from './animations/TurnSignalToggle';
 
 // Core Components
+export { Brand } from './components/Brand';
+export type { BrandProps } from './components/Brand';
+
 export { Button } from './components/Button';
 export type { ButtonProps, ButtonVariant, ButtonSize } from './components/Button';
 

@@ -20,11 +20,6 @@ import {
 } from '@bus-track/shared';
 import {
   BusLiveMap,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   EmptyGateState,
   type LatLngPoint,
 } from '@bus-track/ui';
@@ -36,6 +31,8 @@ export interface RoutesStopsSectionProps {
   busCodeById: Record<string, string>;
   onUpsertRoute: (route: BusRoute, summaryMessage: string) => void;
 }
+
+const ROUTE_ACCENT_COLORS = ['#059669', '#6c1d45', '#0f172a'] as const;
 
 function recalculateRouteGeometry(
   route: BusRoute,
@@ -92,10 +89,18 @@ export function RoutesStopsSection({
     }
   }, [routes, selectedRouteId]);
 
+  const selectedRouteIndex = useMemo(() => {
+    const idx = routes.findIndex((r) => r.id === selectedRouteId);
+    return idx >= 0 ? idx : 0;
+  }, [routes, selectedRouteId]);
+
   const selectedRoute = useMemo(
-    () => routes.find((r) => r.id === selectedRouteId) ?? routes[0] ?? null,
-    [routes, selectedRouteId]
+    () => routes[selectedRouteIndex] ?? null,
+    [routes, selectedRouteIndex]
   );
+
+  const selectedRouteColor =
+    ROUTE_ACCENT_COLORS[selectedRouteIndex % ROUTE_ACCENT_COLORS.length] ?? '#059669';
 
   const selectedTrip = useMemo(
     () =>
@@ -236,16 +241,21 @@ export function RoutesStopsSection({
     <div data-testid="admin-routes-editor" className="space-y-6">
       {/* Route Selector Cards */}
       <section aria-label="Campus routes directory">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-lg font-bold text-charcoal dark:text-road-white">
-            Routes &amp; Departure Timetables
-          </h2>
-          <p className="text-xs text-ink-muted dark:text-[#A6ADB6]">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+              Corridor Directory
+            </p>
+            <h2 className="mt-0.5 text-xl font-extrabold tracking-[-0.03em] text-slate-950">
+              Routes &amp; Departure Timetables
+            </h2>
+          </div>
+          <p className="text-xs font-medium text-slate-500">
             Select a route below to edit stops or click the map to pin a new boarding point
           </p>
         </div>
 
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3.5 md:grid-cols-3">
           {routes.map((route) => {
             const isSelected = route.id === selectedRoute?.id;
             const assignedBusCode = route.assignedBusId
@@ -261,26 +271,44 @@ export function RoutesStopsSection({
                   setDraftPin(null);
                   setStopError(null);
                 }}
-                className={`rounded-card border p-4 text-left transition-colors ${
+                className={
                   isSelected
-                    ? 'border-charcoal bg-amber-bus-soft dark:border-amber-bus dark:bg-[#332A14]'
-                    : 'border-border-warm bg-surface hover:border-charcoal/40 dark:border-[#3A3F47] dark:bg-asphalt dark:hover:border-amber-bus/60'
-                }`}
+                    ? 'rounded-[28px] bg-slate-950 p-5 text-left text-white shadow-xl transition-all'
+                    : 'rounded-[28px] border border-slate-200 bg-white p-5 text-left text-slate-950 shadow-sm transition-all hover:border-[#6c1d45]/40'
+                }
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-wide text-charcoal dark:text-amber-bus">
+                  <span
+                    className={
+                      isSelected
+                        ? 'inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.14em] text-[#f2c966]'
+                        : 'inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.14em] text-[#6c1d45]'
+                    }
+                  >
                     <RouteIcon className="h-3.5 w-3.5" aria-hidden="true" />
                     {route.code} · {assignedBusCode}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-border-warm bg-surface px-2 py-0.5 text-xs font-semibold text-charcoal tabular-eta dark:border-[#3A3F47] dark:bg-asphalt-deep dark:text-road-white">
-                    <Clock className="h-3 w-3 text-amber-bus" aria-hidden="true" />
+                  <span
+                    className={
+                      isSelected
+                        ? 'inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-bold text-emerald-300 tabular-eta'
+                        : 'inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700 tabular-eta'
+                    }
+                  >
+                    <Clock className="h-3 w-3" aria-hidden="true" />
                     {route.startTime}
                   </span>
                 </div>
-                <p className="mt-2 font-display text-base font-bold text-charcoal dark:text-road-white">
+                <p className="mt-2.5 text-base font-extrabold tracking-[-0.02em]">
                   {route.name}
                 </p>
-                <p className="mt-1 text-xs text-ink-muted dark:text-[#C9C5BC]">
+                <p
+                  className={
+                    isSelected
+                      ? 'mt-1 text-xs font-medium text-slate-400'
+                      : 'mt-1 text-xs font-medium text-slate-500'
+                  }
+                >
                   {route.stops.length} stops · {route.totalDistanceKm.toFixed(1)} km
                 </p>
               </button>
@@ -291,43 +319,46 @@ export function RoutesStopsSection({
 
       {selectedRoute ? (
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Interactive Map + Add Stop Form */}
+          {/* Interactive MapLibre Stop Editor + Add Stop Form */}
           <section aria-label="Interactive stop placement map" className="space-y-4 lg:col-span-7">
-            <Card padding="md">
-              <CardHeader>
-                <div>
-                  <CardTitle>
-                    Map Editor — {selectedRoute.code} {selectedRoute.name}
-                  </CardTitle>
-                  <p className="mt-1 text-xs text-ink-muted dark:text-[#A6ADB6]">
-                    Click anywhere on the map to pick coordinates for a new boarding stop
-                  </p>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
+            <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-4">
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+                  Interactive Vector Map Editor
+                </p>
+                <h3 className="mt-1 text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                  Map Editor — {selectedRoute.code} {selectedRoute.name}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Click anywhere on the map to pick coordinates for a new boarding stop
+                </p>
+              </div>
+
+              <div className="space-y-5">
                 <BusLiveMap
                   key={`editor-${selectedRoute.id}`}
                   stops={mapStops}
                   routePath={selectedRoute.polyline}
                   bus={busMarker}
+                  routeColor={selectedRouteColor}
                   editable={true}
                   onMapClick={handleMapClick}
                   draftPin={draftPin}
-                  heightClassName="h-[320px] sm:h-[380px]"
+                  heightClassName="h-[440px]"
                   ariaLabel={`Editable stop map for ${selectedRoute.name}`}
                 />
 
                 <form
                   onSubmit={handleAddStop}
-                  className="space-y-3 rounded-control border border-border-warm bg-warm-grey p-4 dark:border-[#3A3F47] dark:bg-asphalt-deep"
+                  className="space-y-3.5 rounded-[24px] border border-slate-200/80 bg-[#f5f8f7] p-5"
                   noValidate
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-sm font-bold text-charcoal dark:text-road-white">
+                    <h4 className="text-sm font-extrabold text-slate-950">
                       Add Stop to {selectedRoute.name}
-                    </h3>
+                    </h4>
                     {draftPin && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-bus px-2 py-0.5 text-[11px] font-semibold text-charcoal tabular-eta">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#6c1d45] px-2.5 py-1 text-[11px] font-bold text-[#f2c966] tabular-eta">
                         <MapPin className="h-3 w-3" aria-hidden="true" />
                         Pin selected
                       </span>
@@ -338,7 +369,7 @@ export function RoutesStopsSection({
                     <div>
                       <label
                         htmlFor="admin-stop-name"
-                        className="block text-xs font-semibold text-charcoal dark:text-road-white"
+                        className="block text-xs font-bold text-slate-700"
                       >
                         Stop name
                       </label>
@@ -348,7 +379,7 @@ export function RoutesStopsSection({
                         value={stopName}
                         onChange={(e) => setStopName(e.target.value)}
                         placeholder="Example: Adyar Signal Bus Bay"
-                        className="mt-1 h-10 w-full rounded-control border border-border-warm bg-surface px-3 text-sm text-charcoal focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:focus:border-amber-bus"
+                        className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600"
                         required
                       />
                     </div>
@@ -356,7 +387,7 @@ export function RoutesStopsSection({
                     <div>
                       <label
                         htmlFor="admin-stop-time"
-                        className="block text-xs font-semibold text-charcoal dark:text-road-white"
+                        className="block text-xs font-bold text-slate-700"
                       >
                         Scheduled time (24h)
                       </label>
@@ -366,7 +397,7 @@ export function RoutesStopsSection({
                         value={scheduledTime}
                         onChange={(e) => setScheduledTime(e.target.value)}
                         placeholder="07:40"
-                        className="mt-1 h-10 w-full rounded-control border border-border-warm bg-surface px-3 text-sm text-charcoal tabular-eta focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:focus:border-amber-bus"
+                        className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-950 tabular-eta outline-none focus:border-emerald-600"
                         required
                       />
                     </div>
@@ -375,7 +406,7 @@ export function RoutesStopsSection({
                   <div>
                     <label
                       htmlFor="admin-stop-landmark"
-                      className="block text-xs font-semibold text-charcoal dark:text-road-white"
+                      className="block text-xs font-bold text-slate-700"
                     >
                       Landmark (optional)
                     </label>
@@ -385,7 +416,7 @@ export function RoutesStopsSection({
                       value={landmark}
                       onChange={(e) => setLandmark(e.target.value)}
                       placeholder="Opposite main bus shelter"
-                      className="mt-1 h-10 w-full rounded-control border border-border-warm bg-surface px-3 text-sm text-charcoal focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:focus:border-amber-bus"
+                      className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600"
                     />
                   </div>
 
@@ -393,7 +424,7 @@ export function RoutesStopsSection({
                     <div>
                       <label
                         htmlFor="admin-stop-lat"
-                        className="block text-xs font-semibold text-charcoal dark:text-road-white"
+                        className="block text-xs font-bold text-slate-700"
                       >
                         Latitude (click map or enter)
                       </label>
@@ -411,7 +442,7 @@ export function RoutesStopsSection({
                           }
                         }}
                         placeholder="13.004200"
-                        className="mt-1 h-10 w-full rounded-control border border-border-warm bg-surface px-3 text-sm text-charcoal tabular-eta focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:focus:border-amber-bus"
+                        className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-950 tabular-eta outline-none focus:border-emerald-600"
                         required
                       />
                     </div>
@@ -419,7 +450,7 @@ export function RoutesStopsSection({
                     <div>
                       <label
                         htmlFor="admin-stop-lng"
-                        className="block text-xs font-semibold text-charcoal dark:text-road-white"
+                        className="block text-xs font-bold text-slate-700"
                       >
                         Longitude (click map or enter)
                       </label>
@@ -437,7 +468,7 @@ export function RoutesStopsSection({
                           }
                         }}
                         placeholder="80.241100"
-                        className="mt-1 h-10 w-full rounded-control border border-border-warm bg-surface px-3 text-sm text-charcoal tabular-eta focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:focus:border-amber-bus"
+                        className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-950 tabular-eta outline-none focus:border-emerald-600"
                         required
                       />
                     </div>
@@ -446,121 +477,121 @@ export function RoutesStopsSection({
                   {stopError && (
                     <p
                       role="alert"
-                      className="rounded-control border border-status-alert/30 bg-[#FCECEB] px-3 py-2 text-xs font-medium text-status-alert dark:bg-[#351918] dark:text-[#FCA5A5]"
+                      className="rounded-2xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200"
                     >
                       {stopError}
                     </p>
                   )}
 
-                  <Button
+                  <button
                     type="submit"
-                    variant="primary"
-                    size="md"
-                    leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-sm font-bold text-white shadow-lg shadow-emerald-700/20 transition-colors hover:bg-emerald-700"
                   >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
                     Add Stop to Route
-                  </Button>
+                  </button>
                 </form>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           </section>
 
           {/* Ordered Stops List */}
           <section aria-label="Ordered route stops" className="lg:col-span-5">
-            <Card padding="md">
-              <CardHeader>
-                <div>
-                  <CardTitle>Ordered Stops ({selectedRoute.stops.length})</CardTitle>
-                  <p className="mt-1 text-xs text-ink-muted dark:text-[#A6ADB6]">
-                    Reorder boarding sequence or remove stops. Changes save immediately.
-                  </p>
-                </div>
-              </CardHeader>
+            <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-4">
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+                  Boarding Sequence
+                </p>
+                <h3 className="mt-1 text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                  Ordered Stops ({selectedRoute.stops.length})
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Reorder boarding sequence or remove stops. Changes save immediately.
+                </p>
+              </div>
 
-              <CardContent>
-                <ol className="space-y-2.5">
-                  {selectedRoute.stops.map((stop, index) => (
-                    <li
-                      key={stop.stopId}
-                      className="rounded-control border border-border-warm bg-warm-grey p-3 dark:border-[#3A3F47] dark:bg-asphalt-deep"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-charcoal font-display text-xs font-bold text-amber-bus tabular-eta">
-                            {index + 1}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="font-display text-sm font-bold text-charcoal dark:text-road-white">
-                                {stop.name}
-                              </p>
-                              {stop.isCampus && (
-                                <span className="rounded-full bg-amber-bus px-2 py-0.5 text-[10px] font-bold uppercase text-charcoal">
-                                  Campus
-                                </span>
-                              )}
-                            </div>
-                            {stop.landmark && (
-                              <p className="text-xs text-ink-muted dark:text-[#A6ADB6]">
-                                {stop.landmark}
-                              </p>
-                            )}
-                            <p className="mt-1 text-[11px] text-ink-muted tabular-eta dark:text-[#A6ADB6]">
-                              Sched. {stop.scheduledTime} · {stop.location.lat.toFixed(4)},{' '}
-                              {stop.location.lng.toFixed(4)}
+              <ol className="space-y-2.5">
+                {selectedRoute.stops.map((stop, index) => (
+                  <li
+                    key={stop.stopId}
+                    className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-3.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-950 text-xs font-extrabold text-[#f2c966] tabular-eta">
+                          {index + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-extrabold text-slate-950">
+                              {stop.name}
                             </p>
+                            {stop.isCampus && (
+                              <span className="rounded-full bg-[#6c1d45] px-2 py-0.5 text-[10px] font-bold uppercase text-[#f2c966]">
+                                Campus
+                              </span>
+                            )}
                           </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={index === 0}
-                            aria-label={`Move ${stop.name} up`}
-                            title="Move Up"
-                            onClick={() => handleMoveStop(index, -1)}
-                            className="flex h-8 w-8 items-center justify-center rounded-control border border-border-warm bg-surface text-charcoal transition-colors hover:bg-amber-bus-soft disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={index === selectedRoute.stops.length - 1}
-                            aria-label={`Move ${stop.name} down`}
-                            title="Move Down"
-                            onClick={() => handleMoveStop(index, 1)}
-                            className="flex h-8 w-8 items-center justify-center rounded-control border border-border-warm bg-surface text-charcoal transition-colors hover:bg-amber-bus-soft disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={selectedRoute.stops.length <= 2}
-                            aria-label={`Delete ${stop.name}`}
-                            title={
-                              selectedRoute.stops.length <= 2
-                                ? 'Routes require at least 2 stops'
-                                : 'Delete stop'
-                            }
-                            onClick={() => handleDeleteStop(stop.stopId, stop.name)}
-                            className="flex h-8 w-8 items-center justify-center rounded-control border border-border-warm bg-surface text-status-alert transition-colors hover:bg-[#FCECEB] disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#3A3F47] dark:bg-asphalt dark:hover:bg-[#351918]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          {stop.landmark && (
+                            <p className="text-xs text-slate-500">{stop.landmark}</p>
+                          )}
+                          <p className="mt-1 text-[11px] font-semibold text-slate-500 tabular-eta">
+                            Sched. {stop.scheduledTime} · {stop.location.lat.toFixed(4)},{' '}
+                            {stop.location.lng.toFixed(4)}
+                          </p>
                         </div>
                       </div>
-                    </li>
-                  ))}
-                </ol>
-              </CardContent>
-            </Card>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          aria-label={`Move ${stop.name} up`}
+                          title="Move Up"
+                          onClick={() => handleMoveStop(index, -1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === selectedRoute.stops.length - 1}
+                          aria-label={`Move ${stop.name} down`}
+                          title="Move Down"
+                          onClick={() => handleMoveStop(index, 1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={selectedRoute.stops.length <= 2}
+                          aria-label={`Delete ${stop.name}`}
+                          title={
+                            selectedRoute.stops.length <= 2
+                              ? 'Routes require at least 2 stops'
+                              : 'Delete stop'
+                          }
+                          onClick={() => handleDeleteStop(stop.stopId, stop.name)}
+                          className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
           </section>
         </div>
       ) : (
-        <EmptyGateState
-          title="No routes available"
-          description="Reset demo data to load the 3 seeded campus bus routes."
-        />
+        <div className="rounded-[28px] border border-slate-200 bg-white p-2 shadow-sm">
+          <EmptyGateState
+            title="No routes available"
+            description="Reset demo data to load the 3 seeded campus bus routes."
+          />
+        </div>
       )}
     </div>
   );

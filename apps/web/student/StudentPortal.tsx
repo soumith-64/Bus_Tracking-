@@ -3,47 +3,38 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowLeft,
   Bell,
   BellRing,
   Bus,
+  BusFront,
   Check,
   Clock,
   Copy,
   Gauge,
   KeyRound,
+  Languages,
   Map as MapIcon,
   MapPin,
   Navigation,
   RefreshCw,
+  Route,
   Share2,
+  ShieldCheck,
   User,
   WifiOff,
 } from 'lucide-react';
 import {
-  AnimatedEtaNumber,
   AppFooter,
   ArrivedDoorAnimation,
-  BottomNav,
+  Brand,
   BusLiveMap,
   BusRoadLoader,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   DelayBanner,
   EmptyGateState,
-  PageTransition,
-  PrivacyNoteBanner,
-  PullToRefreshBus,
-  StatusBadge,
   StatusRoadProgress,
   StopTimeline,
-  ThemeToggle,
   TurnSignalToggle,
   type MapStopPoint,
-  type NavItem,
 } from '@bus-track/ui';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -69,7 +60,46 @@ import {
   TRANSPORT_CONTACT,
 } from './routeFormatting';
 
-type StudentSectionId = 'status' | 'map' | 'alerts' | 'share';
+type StudentSectionId = 'status' | 'stops' | 'alerts' | 'share';
+type PortalLocale = 'en' | 'ta';
+
+function getInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'ST';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
+function getRouteAccentColor(routeId: string): string {
+  switch (routeId) {
+    case 'route-omr':
+      return '#059669';
+    case 'route-tambaram':
+      return '#6c1d45';
+    case 'route-velachery':
+      return '#d97706';
+    default:
+      return '#059669';
+  }
+}
+
+function getStatusPillStyle(status: ReturnType<typeof mapTripToBadge>['status']): string {
+  switch (status) {
+    case 'on_time':
+    case 'arrived':
+      return 'bg-emerald-50 text-emerald-700';
+    case 'delayed':
+      return 'bg-amber-50 text-amber-700';
+    case 'breakdown':
+    case 'alert':
+      return 'bg-rose-50 text-rose-700';
+    default:
+      return 'bg-slate-100 text-slate-700';
+  }
+}
 
 export function StudentPortal() {
   const {
@@ -84,6 +114,7 @@ export function StudentPortal() {
 
   const [activeTab, setActiveTab] = useState<StudentSectionId>('status');
   const [followBus, setFollowBus] = useState(false);
+  const [locale, setLocale] = useState<PortalLocale>('en');
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
@@ -131,9 +162,16 @@ export function StudentPortal() {
     return state.users.find((u) => u.role === 'student') ?? null;
   }, [currentUser, state.users]);
 
+  // Sync locale from saved profile when available
+  useEffect(() => {
+    if (studentProfile?.locale && (studentProfile.locale === 'en' || studentProfile.locale === 'ta')) {
+      setLocale(studentProfile.locale);
+    }
+  }, [studentProfile?.locale]);
+
   const activeRoutes = useMemo(
     () => state.routes.filter((r) => r.active),
-    [state.routes]
+    [state.routes],
   );
 
   const selectedRoute = useMemo(() => {
@@ -145,7 +183,7 @@ export function StudentPortal() {
   const selectedStopId = useMemo(() => {
     if (!selectedRoute || selectedRoute.stops.length === 0) return '';
     const exists = selectedRoute.stops.some(
-      (s) => s.stopId === studentProfile?.stopId
+      (s) => s.stopId === studentProfile?.stopId,
     );
     if (exists && studentProfile?.stopId) {
       return studentProfile.stopId;
@@ -156,12 +194,12 @@ export function StudentPortal() {
 
   const selectedStop = useMemo(
     () => selectedRoute?.stops.find((s) => s.stopId === selectedStopId) ?? null,
-    [selectedRoute, selectedStopId]
+    [selectedRoute, selectedStopId],
   );
 
   const notifications: NotificationPreferences = useMemo(
     () => studentProfile?.notifications ?? DEFAULT_NOTIFICATION_PREFERENCES,
-    [studentProfile?.notifications]
+    [studentProfile?.notifications],
   );
 
   const activeTrip = useMemo(() => {
@@ -187,7 +225,7 @@ export function StudentPortal() {
     return state.notices.filter(
       (n) =>
         (n.routeId === null || n.routeId === selectedRoute.id) &&
-        (n.expiresAt == null || n.expiresAt > now)
+        (n.expiresAt == null || n.expiresAt > now),
     );
   }, [selectedRoute, state.notices]);
 
@@ -202,7 +240,7 @@ export function StudentPortal() {
     if (!studentProfile) return null;
     return (
       state.parentLinks.find(
-        (l) => l.studentUid === studentProfile.uid && l.active
+        (l) => l.studentUid === studentProfile.uid && l.active,
       ) ?? null
     );
   }, [state.parentLinks, studentProfile]);
@@ -260,6 +298,7 @@ export function StudentPortal() {
       routeId?: string;
       stopId?: string;
       notifications?: NotificationPreferences;
+      locale?: PortalLocale;
     }) => {
       if (!studentProfile || !selectedRoute) return;
       const targetRouteId = next.routeId ?? selectedRoute.id;
@@ -275,11 +314,17 @@ export function StudentPortal() {
         routeId: targetRouteId,
         stopId: validStop,
         notifications: next.notifications ?? notifications,
-        locale: studentProfile.locale,
+        locale: next.locale ?? locale,
       });
     },
-    [studentProfile, selectedRoute, selectedStopId, notifications, state.routes, store]
+    [studentProfile, selectedRoute, selectedStopId, notifications, locale, state.routes, store],
   );
+
+  const handleToggleLocale = useCallback(() => {
+    const nextLocale: PortalLocale = locale === 'en' ? 'ta' : 'en';
+    setLocale(nextLocale);
+    persistPreferences({ locale: nextLocale });
+  }, [locale, persistPreferences]);
 
   const handleRouteChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -297,14 +342,14 @@ export function StudentPortal() {
 
       persistPreferences({ routeId: nextRouteId, stopId: defaultStopId });
     },
-    [state.routes, state.trips, persistPreferences]
+    [state.routes, state.trips, persistPreferences],
   );
 
   const handleStopChange = useCallback(
     (nextStopId: string) => {
       persistPreferences({ stopId: nextStopId });
     },
-    [persistPreferences]
+    [persistPreferences],
   );
 
   const handleMapStopClick = useCallback(
@@ -316,18 +361,24 @@ export function StudentPortal() {
         severity: 'info',
       });
     },
-    [handleStopChange, pushToast]
+    [handleStopChange, pushToast],
   );
 
   const handleToggleAlert = useCallback(
-    (key: keyof Pick<NotificationPreferences, 'tripStarted' | 'approaching10m' | 'delayOver10m' | 'routeChange'>, value: boolean) => {
+    (
+      key: keyof Pick<
+        NotificationPreferences,
+        'tripStarted' | 'approaching10m' | 'delayOver10m' | 'routeChange'
+      >,
+      value: boolean,
+    ) => {
       const nextPrefs: NotificationPreferences = {
         ...notifications,
         [key]: value,
       };
       persistPreferences({ notifications: nextPrefs });
     },
-    [notifications, persistPreferences]
+    [notifications, persistPreferences],
   );
 
   const handleEnablePush = useCallback(async () => {
@@ -359,7 +410,7 @@ export function StudentPortal() {
     const link = store.generateParentCode(
       studentProfile.uid,
       selectedRoute.id,
-      selectedStopId
+      selectedStopId,
     );
     setCopiedCode(false);
     setCopiedLink(false);
@@ -415,46 +466,24 @@ export function StudentPortal() {
     }
   }, [displayedInviteCode, pushToast]);
 
-  const handleRefresh = useCallback(async () => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 350));
+  const handleRefresh = useCallback(() => {
     setLastManualRefresh(Date.now());
   }, []);
 
-  const handleNavigateSection = useCallback((item: NavItem) => {
-    const id = item.id as StudentSectionId;
-    setActiveTab(id);
-    if (typeof document !== 'undefined') {
-      const target = document.getElementById(`student-${id}`);
-      if (target) {
-        const prefersReduced = window.matchMedia(
-          '(prefers-reduced-motion: reduce)'
-        ).matches;
-        target.scrollIntoView({
-          behavior: prefersReduced ? 'auto' : 'smooth',
-          block: 'start',
-        });
-      }
+  const scrollToSection = useCallback((sectionId: StudentSectionId) => {
+    setActiveTab(sectionId);
+    if (typeof document === 'undefined') return;
+    const target = document.getElementById(`student-${sectionId}`);
+    if (target) {
+      const prefersReduced = window.matchMedia(
+        '(prefers-reduced-motion: reduce)',
+      ).matches;
+      target.scrollIntoView({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block: 'start',
+      });
     }
   }, []);
-
-  const navItems: NavItem[] = useMemo(() => {
-    const alertBadgeCount =
-      (activeTrip && activeTrip.activeDelayMinutes > 0 ? 1 : 0) +
-      routeNotices.filter((n) => n.severity !== 'info').length;
-
-    return [
-      { id: 'status', label: 'Status', href: '#student-status', icon: Bus },
-      { id: 'map', label: 'Map', href: '#student-map', icon: MapIcon },
-      {
-        id: 'alerts',
-        label: 'Alerts',
-        href: '#student-alerts',
-        icon: Bell,
-        badgeCount: alertBadgeCount > 0 ? alertBadgeCount : undefined,
-      },
-      { id: 'share', label: 'Parent Share', href: '#student-share', icon: Share2 },
-    ];
-  }, [activeTrip, routeNotices]);
 
   if (!ready || !selectedRoute) {
     return (
@@ -503,177 +532,291 @@ export function StudentPortal() {
   const lastUpdatedTs = Math.max(
     activeTrip?.updatedAt ?? 0,
     lastManualRefresh ?? 0,
-    state.updatedAt
+    state.updatedAt,
   );
 
-  const sidebarHeader = (
-    <div className="flex items-center gap-3">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-charcoal text-amber-bus">
-        <Bus className="h-5 w-5" aria-hidden="true" />
-      </div>
-      <div className="min-w-0">
-        <p className="truncate font-display text-sm font-bold text-charcoal dark:text-road-white">
-          Student Portal
-        </p>
-        <p className="truncate text-xs text-ink-muted dark:text-[#A6ADB6]">
-          {studentProfile?.name ?? 'Student Rider'}
-        </p>
-      </div>
-    </div>
-  );
+  const studentFullName = studentProfile?.name ?? 'Ananya Krishnan';
+  const studentFirstName = studentFullName.split(/\s+/)[0] ?? 'Ananya';
+  const studentInitials = getInitials(studentFullName);
+  const routeAccentColor = getRouteAccentColor(selectedRoute.id);
+  const alertBadgeCount =
+    (activeTrip && activeTrip.activeDelayMinutes > 0 ? 1 : 0) +
+    routeNotices.filter((n) => n.severity !== 'info').length;
+  const isTamil = locale === 'ta';
+  const speedText =
+    isTripRunning && activeTrip?.currentLocation
+      ? `${Math.round(activeTrip.currentLocation.speedKmh)} km/h`
+      : 'Parked';
 
-  const sidebarFooter = (
-    <div className="space-y-3">
-      <Link
-        href="/"
-        className="flex items-center gap-2 rounded-control border border-border-warm px-3 py-2 text-xs font-medium text-charcoal transition-colors hover:bg-warm-grey dark:border-[#3A3F47] dark:text-road-white dark:hover:bg-asphalt"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>All Portals</span>
-      </Link>
-      <ThemeToggle showLabel className="w-full justify-start" />
-    </div>
-  );
+  const etaNumeral =
+    displayEta.minutes === null
+      ? '--'
+      : String(Math.max(0, Math.round(displayEta.minutes)));
 
   return (
-    <div className="flex min-h-screen bg-warm-grey text-charcoal dark:bg-asphalt-deep dark:text-road-white">
-      <BottomNav
-        items={navItems}
-        activeId={activeTab}
-        onNavigate={handleNavigateSection}
-        variant="responsive"
-        headerSlot={sidebarHeader}
-        footerSlot={sidebarFooter}
-        ariaLabel="Student portal navigation"
-      />
+    <div className="flex min-h-[100svh] flex-col bg-[#eef3f1] text-slate-950">
+      <main className="relative flex-1 overflow-x-hidden bg-[#eef3f1] pb-[calc(76px+env(safe-area-inset-bottom))] text-slate-950 md:pb-0">
+        {/* ============================================================
+            1. FULL-BLEED INTERACTIVE MAPLIBRE GL HERO STAGE
+        ============================================================ */}
+        <section
+          aria-label="Live bus map and status stage"
+          className="relative w-full md:h-[100svh] md:min-h-[760px]"
+        >
+          {/* Full-bleed Map Canvas */}
+          <div className="relative h-[52svh] min-h-[390px] w-full md:h-full">
+            <div
+              id="student-map"
+              data-testid="live-map"
+              data-bus-lat={busMarker ? busMarker.lat.toFixed(6) : ''}
+              data-bus-lng={busMarker ? busMarker.lng.toFixed(6) : ''}
+              data-step-index={
+                activeTrip ? String(activeTrip.lastPassedStopIndex) : '-1'
+              }
+              role="region"
+              aria-label="Live bus route map"
+              className="h-full w-full"
+            >
+              <BusLiveMap
+                borderless
+                stops={mapStops}
+                routePath={selectedRoute.polyline}
+                coveredPath={coveredPath}
+                bus={busMarker}
+                routeColor={routeAccentColor}
+                userStopId={selectedStopId}
+                selectedStopId={selectedStopId}
+                onStopClick={handleMapStopClick}
+                followBus={followBus}
+                controlsPosition="top-right"
+                heightClassName="h-full"
+                ariaLabel="Interactive bus route canvas"
+              />
+            </div>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top bar */}
-        <header className="sticky top-0 z-30 border-b border-border-warm bg-surface dark:border-[#3A3F47] dark:bg-asphalt">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
+            {/* Subtle top vignette for header readability */}
+            <div
+              aria-hidden="true"
+              className="map-shade pointer-events-none absolute inset-x-0 top-0 z-10 h-24"
+            />
+
+            {/* Floating Frosted Top Header */}
+            <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 pt-4 md:px-7 md:pt-6">
               <Link
                 href="/"
-                aria-label="Back to home portals"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-border-warm bg-warm-grey text-charcoal transition-colors hover:border-amber-bus md:hidden dark:border-[#3A3F47] dark:bg-asphalt-deep dark:text-amber-bus"
+                className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-white/95 p-2 pr-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3"
               >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              </Link>
-              <div className="min-w-0">
-                <h1 className="truncate font-display text-base font-bold leading-tight text-charcoal sm:text-lg dark:text-road-white">
-                  Smart College Bus Tracking
-                </h1>
-                <p className="truncate text-xs text-ink-muted dark:text-[#C9C5BC]">
-                  {getRouteDisplayName(selectedRoute)} · {assignedBus?.code ?? 'Bus'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {!isOnline && (
-                <span
-                  role="status"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-status-delayed/30 bg-[#FDF0EA] px-2.5 py-1 text-xs font-semibold text-status-delayed dark:bg-[#362016] dark:text-[#FDBA74]"
-                >
-                  <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Offline</span>
+                <span className="flex items-center gap-2 md:hidden">
+                  <Brand compact />
+                  <span className="text-sm font-extrabold tracking-[-0.04em] text-[#6c1d45]">
+                    PSGiTech
+                  </span>
                 </span>
-              )}
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void handleRefresh()}
-                leftIcon={<RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
-                aria-label="Refresh bus status"
-              >
-                <span className="hidden sm:inline">Refresh</span>
-              </Button>
-              <div className="md:hidden">
-                <ThemeToggle />
+                <span className="hidden md:inline-flex">
+                  <Brand />
+                </span>
+              </Link>
+
+              <div className="pointer-events-auto flex items-center gap-2">
+                {!isOnline && (
+                  <span
+                    role="status"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+                  >
+                    <WifiOff size={14} aria-hidden="true" />
+                    <span>Offline</span>
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setFollowBus((prev) => !prev)}
+                  aria-label={followBus ? 'Stop following bus' : 'Follow bus on map'}
+                  title={followBus ? 'Following bus' : 'Follow bus'}
+                  className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${
+                    followBus
+                      ? 'bg-[#6c1d45] text-white'
+                      : 'bg-white/95 text-slate-900'
+                  }`}
+                >
+                  <Navigation size={18} aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleLocale}
+                  aria-label={
+                    isTamil
+                      ? 'Switch language to English'
+                      : 'Switch language to Tamil'
+                  }
+                  title={isTamil ? 'English' : 'தமிழ்'}
+                  className="icon-button relative bg-white/95 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+                >
+                  <Languages size={19} aria-hidden="true" />
+                  <span className="absolute -bottom-1 -right-1 rounded-md bg-[#6c1d45] px-1 py-0.5 text-[9px] font-extrabold leading-none text-white">
+                    {isTamil ? 'த' : 'EN'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('alerts')}
+                  aria-label="Open bus alerts"
+                  title="Bus alerts"
+                  className="icon-button relative bg-white/95 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+                >
+                  <Bell size={19} aria-hidden="true" />
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white"
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  aria-label="Refresh live bus telemetry"
+                  title="Refresh"
+                  className="icon-button hidden bg-white/95 shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:grid"
+                >
+                  <RefreshCw size={18} aria-hidden="true" />
+                </button>
+
+                <div
+                  aria-label={`Signed in as ${studentFullName}`}
+                  title={studentFullName}
+                  className="grid h-10 w-10 place-items-center rounded-full bg-[#6c1d45] text-xs font-bold text-white shadow-lg shadow-[#6c1d45]/25"
+                >
+                  {studentInitials}
+                </div>
               </div>
+            </header>
+
+            {/* Floating Live Map Pill Badge */}
+            <div
+              data-testid="last-updated"
+              className="pointer-events-auto absolute bottom-8 left-4 z-20 inline-flex items-center gap-2 rounded-full bg-slate-950/85 px-3 py-2 text-[11px] font-bold text-white shadow-lg backdrop-blur-md md:bottom-6 md:left-auto md:right-7"
+            >
+              <span
+                className={
+                  isTripRunning
+                    ? 'live-dot h-2 w-2 rounded-full bg-emerald-400'
+                    : 'h-2 w-2 rounded-full bg-amber-400'
+                }
+              />
+              <span>
+                {isTamil ? 'நேரடி வரைபடம்' : 'Live map'} · {assignedBus?.code ?? 'Bus'}
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="tabular-eta text-slate-300">
+                {formatClockTime(lastUpdatedTs)}
+              </span>
             </div>
           </div>
-        </header>
 
-        {/* Main scrollable region wrapped in PullToRefreshBus */}
-        <PullToRefreshBus
-          onRefresh={handleRefresh}
-          refreshingLabel="Updating bus location..."
-          className="flex-1"
-        >
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-10">
-            <PageTransition transitionKey="student-portal">
-              {/* Offline Banner */}
+          {/* ============================================================
+              2. FLOATING FROSTED BOTTOM-LEFT SHEET (Desktop overlay / Mobile sheet)
+          ============================================================ */}
+          <div
+            id="student-status"
+            className="relative z-20 -mt-5 mx-3 sm:mx-5 md:absolute md:bottom-6 md:left-7 md:m-0 md:max-h-[calc(100svh-112px)] md:w-[432px] md:overflow-y-auto"
+          >
+            <div className="rounded-[28px] border border-white/75 bg-white/96 p-5 shadow-[0_18px_60px_rgba(15,23,42,0.14)] backdrop-blur-2xl">
+              {/* Top Greeting & LIVE Pill */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold uppercase tracking-[0.16em] text-[#6c1d45]">
+                    {isTamil
+                      ? `காலை வணக்கம், ${studentFirstName}`
+                      : `Good morning, ${studentFirstName}`}
+                  </p>
+                  <h1 className="mt-0.5 truncate text-lg font-extrabold tracking-[-0.03em] text-slate-950">
+                    {getRouteDisplayName(selectedRoute)}
+                  </h1>
+                </div>
+
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold tracking-wide ${
+                    isTripRunning
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <span
+                    className={
+                      isTripRunning
+                        ? 'live-dot h-2 w-2 rounded-full bg-emerald-500'
+                        : 'h-2 w-2 rounded-full bg-slate-400'
+                    }
+                  />
+                  {isTripRunning ? 'LIVE' : 'SCHEDULED'}
+                </span>
+              </div>
+
+              {/* Compact Route & Boarding Stop Selectors */}
+              <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="student-route-select"
+                    className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
+                  >
+                    Bus Route
+                  </label>
+                  <select
+                    id="student-route-select"
+                    data-testid="route-select"
+                    value={selectedRoute.id}
+                    onChange={handleRouteChange}
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 transition-colors focus:border-[#6c1d45] focus:bg-white focus:outline-none"
+                  >
+                    {activeRoutes.map((route) => (
+                      <option key={route.id} value={route.id}>
+                        {getRouteOptionLabel(route)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="student-stop-select"
+                    className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
+                  >
+                    Boarding Stop
+                  </label>
+                  <select
+                    id="student-stop-select"
+                    data-testid="stop-select"
+                    value={selectedStopId}
+                    onChange={(e) => handleStopChange(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 transition-colors focus:border-[#6c1d45] focus:bg-white focus:outline-none"
+                  >
+                    {selectedRoute.stops.map((stop) => (
+                      <option key={stop.stopId} value={stop.stopId}>
+                        {stop.name} ({stop.scheduledTime})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Offline Warning */}
               {!isOnline && (
                 <div
                   role="status"
-                  className="mb-4 flex items-center gap-2.5 rounded-card border border-status-delayed bg-[#FDF0EA] px-4 py-3 text-sm text-charcoal dark:bg-[#362016] dark:text-road-white"
+                  className="mt-3 flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900"
                 >
-                  <WifiOff
-                    className="h-4 w-4 shrink-0 text-status-delayed dark:text-[#FDBA74]"
-                    aria-hidden="true"
-                  />
+                  <WifiOff size={15} className="shrink-0 text-amber-700" aria-hidden="true" />
                   <span>
-                    You are offline — showing the last known bus position and scheduled stop times.
+                    Offline mode — showing last known bus position and scheduled times.
                   </span>
                 </div>
               )}
 
-              {/* Route & Boarding Stop Picker */}
-              <section
-                aria-label="Route and boarding stop selection"
-                className="mb-5 rounded-card border border-border-warm bg-surface p-4 dark:border-[#3A3F47] dark:bg-asphalt"
-              >
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="student-route-select"
-                      className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-[#C9C5BC]"
-                    >
-                      Bus Route
-                    </label>
-                    <select
-                      id="student-route-select"
-                      data-testid="route-select"
-                      value={selectedRoute.id}
-                      onChange={handleRouteChange}
-                      className="h-11 w-full rounded-control border border-border-warm bg-warm-grey px-3 text-sm font-semibold text-charcoal focus:border-amber-bus focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt-deep dark:text-road-white"
-                    >
-                      {activeRoutes.map((route) => (
-                        <option key={route.id} value={route.id}>
-                          {getRouteOptionLabel(route)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="student-stop-select"
-                      className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-[#C9C5BC]"
-                    >
-                      Boarding Stop
-                    </label>
-                    <select
-                      id="student-stop-select"
-                      data-testid="stop-select"
-                      value={selectedStopId}
-                      onChange={(e) => handleStopChange(e.target.value)}
-                      className="h-11 w-full rounded-control border border-border-warm bg-warm-grey px-3 text-sm font-semibold text-charcoal focus:border-amber-bus focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt-deep dark:text-road-white"
-                    >
-                      {selectedRoute.stops.map((stop) => (
-                        <option key={stop.stopId} value={stop.stopId}>
-                          {stop.name} ({stop.scheduledTime})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </section>
-
               {/* Active Delay / Route Notice Banner */}
               {activeBanner && (
-                <div data-testid="delay-banner" className="mb-5">
+                <div data-testid="delay-banner" className="mt-3.5">
                   <DelayBanner
                     visible={true}
                     severity={activeBanner.severity}
@@ -685,426 +828,540 @@ export function StudentPortal() {
                 </div>
               )}
 
-              {/* Responsive Desktop Split Layout / Mobile One-Handed Stack */}
-              <div className="grid gap-6 lg:grid-cols-12">
-                {/* Primary Column: Big Status Card + Stop Timeline */}
-                <div className="space-y-6 lg:col-span-7">
-                  {/* BIG STATUS CARD — Largest visual element on screen */}
-                  <section
-                    id="student-status"
-                    role="region"
-                    aria-label="Bus Status"
-                    data-testid="status-card"
-                    className="scroll-mt-20 rounded-card border border-border-warm bg-surface p-5 sm:p-6 dark:border-[#3A3F47] dark:bg-asphalt"
+              {/* SIGNATURE DARK bg-slate-950 HERO ETA CARD */}
+              <section
+                role="region"
+                aria-label="Bus Status"
+                data-testid="status-card"
+                className="dark relative mt-4 overflow-hidden rounded-[24px] bg-slate-950 p-5 text-white shadow-xl shadow-slate-950/20"
+              >
+                {/* Ambient burgundy glow */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-12 -top-14 h-40 w-40 rounded-full bg-[#a33770]/30 blur-2xl"
+                />
+
+                {/* Top row: Eyebrow + Status Pill */}
+                <div className="relative flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#f2c966]">
+                    {isTamil ? 'உங்கள் ஒதுக்கப்பட்ட பேருந்து' : 'YOUR ALLOCATED BUS'}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${getStatusPillStyle(
+                      badge.status,
+                    )}`}
                   >
-                    {/* Header pill row */}
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-control bg-charcoal px-2.5 py-1 font-display text-xs font-bold tracking-wide text-amber-bus">
-                          <Bus className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{selectedRoute.code}</span>
+                    {badge.isLive && (
+                      <span className="live-dot h-1.5 w-1.5 rounded-full bg-current" />
+                    )}
+                    {badge.label}
+                  </span>
+                </div>
+
+                {/* Huge ETA Display */}
+                <div className="relative mt-4 flex items-end justify-between gap-4">
+                  <div className="min-w-0">
+                    <div
+                      data-testid="eta-minutes"
+                      className="flex items-baseline gap-1.5"
+                      aria-live="polite"
+                    >
+                      <span className="text-5xl font-extrabold leading-none tracking-[-0.07em] tabular-eta text-white sm:text-6xl">
+                        {etaNumeral}
+                      </span>
+                      {displayEta.minutes !== null && (
+                        <span className="text-lg font-bold tracking-normal text-slate-300">
+                          min
                         </span>
-                        <span className="text-sm font-semibold text-charcoal dark:text-road-white">
-                          {getRouteDisplayName(selectedRoute)}
-                        </span>
-                        {assignedBus && (
-                          <span className="text-xs font-medium text-ink-muted dark:text-[#C9C5BC]">
-                            · {assignedBus.code} ({assignedBus.registrationNumber})
-                          </span>
-                        )}
-                      </div>
-
-                      <StatusBadge
-                        status={badge.status}
-                        label={badge.label}
-                        pulse={badge.isLive}
-                        size="md"
-                      />
-                    </div>
-
-                    {/* Hero Status & ETA Block */}
-                    <div className="mt-5 flex flex-col justify-between gap-4 border-b border-border-warm pb-5 sm:flex-row sm:items-end dark:border-[#3A3F47]">
-                      <div className="min-w-0 space-y-1.5">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-[#C9C5BC]">
-                          Current Bus Status
-                        </p>
-                        <h2 className="font-display text-3xl font-bold tracking-tight text-charcoal sm:text-4xl dark:text-road-white">
-                          {headlineStatus}
-                        </h2>
-                        <p className="text-sm text-ink-muted dark:text-[#C9C5BC]">
-                          {displayEta.caption}
-                        </p>
-                      </div>
-
-                      <div className="shrink-0 sm:text-right">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-[#C9C5BC]">
-                          Arrival ETA
-                        </p>
-                        <div data-testid="eta-minutes" className="mt-1">
-                          <AnimatedEtaNumber
-                            minutes={displayEta.minutes}
-                            unit="min"
-                            arrivingLabel={displayEta.arrivingLabel}
-                            unavailableLabel="--"
-                            size="hero"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Road Progress / Arrived Door / Empty Gate State */}
-                    <div className="mt-5">
-                      {!isTripRunning ? (
-                        <EmptyGateState
-                          title={
-                            activeTrip?.status === 'ended'
-                              ? 'Today’s trip has ended'
-                              : 'No trip running right now'
-                          }
-                          description={`Next scheduled departure for ${getRouteDisplayName(selectedRoute)} is at ${selectedRoute.startTime}. Live GPS tracking starts automatically when the driver begins the trip.`}
-                        />
-                      ) : isArrived ? (
-                        <ArrivedDoorAnimation
-                          arrived={true}
-                          stopName="Anna Engineering College Main Gate"
-                          busNumber={assignedBus?.code}
-                        />
-                      ) : (
-                        <StatusRoadProgress
-                          progress={statusSummary.progressPercent / 100}
-                          completedStops={completedStopsCount}
-                          totalStops={selectedRoute.stops.length}
-                          nextStopName={nextStopName}
-                          destinationName="Anna Engineering College"
-                          status={badge.status}
-                        />
                       )}
                     </div>
+                    <p className="mt-1.5 text-xs font-medium text-slate-400">
+                      {isTamil
+                        ? 'உங்கள் நிறுத்தத்திற்கு மதிப்பிடப்பட்ட நேரம்'
+                        : 'estimated to your stop'}
+                    </p>
+                  </div>
 
-                    {/* Operational Telemetry Strip */}
-                    <div className="mt-5 grid grid-cols-2 gap-3 border-t border-border-warm pt-4 text-xs sm:grid-cols-3 dark:border-[#3A3F47]">
-                      <div className="flex items-center gap-2 text-ink-muted dark:text-[#C9C5BC]">
-                        <MapPin className="h-4 w-4 shrink-0 text-amber-bus" aria-hidden="true" />
-                        <div className="min-w-0">
-                          <span className="block text-[11px] uppercase tracking-wider">
-                            Your stop
-                          </span>
-                          <span className="block truncate font-semibold text-charcoal dark:text-road-white">
-                            {selectedStop?.name ?? 'Select stop'}
-                          </span>
-                        </div>
-                      </div>
+                  <div className="text-right">
+                    <p className="text-base font-extrabold tracking-[-0.02em] text-white">
+                      {headlineStatus}
+                    </p>
+                    <p className="mt-0.5 max-w-[165px] truncate text-[11px] font-medium text-slate-400">
+                      {selectedStop?.name ?? displayEta.caption}
+                    </p>
+                  </div>
+                </div>
 
-                      <div className="flex items-center gap-2 text-ink-muted dark:text-[#C9C5BC]">
-                        <Gauge className="h-4 w-4 shrink-0 text-amber-bus" aria-hidden="true" />
-                        <div className="min-w-0">
-                          <span className="block text-[11px] uppercase tracking-wider">
-                            Bus speed
-                          </span>
-                          <span className="block truncate font-semibold tabular-eta text-charcoal dark:text-road-white">
-                            {isTripRunning && activeTrip?.currentLocation
-                              ? `${Math.round(activeTrip.currentLocation.speedKmh)} km/h`
-                              : 'Parked'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="col-span-2 flex items-center gap-2 text-ink-muted sm:col-span-1 dark:text-[#C9C5BC]">
-                        <User className="h-4 w-4 shrink-0 text-amber-bus" aria-hidden="true" />
-                        <div className="min-w-0">
-                          <span className="block text-[11px] uppercase tracking-wider">
-                            Driver
-                          </span>
-                          <span className="block truncate font-semibold text-charcoal dark:text-road-white">
-                            {assignedDriver?.name ?? 'Assigned Driver'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* STOP TIMELINE */}
-                  <Card>
-                    <CardHeader>
-                      <div>
-                        <CardTitle>Route Stop Timeline</CardTitle>
-                        <p className="mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]">
-                          {selectedRoute.stops.length} stops · Tap any stop to set it as your boarding stop
+                {/* Bottom Strip: Bus Info + Speed + StatusRoadProgress */}
+                <div className="relative mt-4 border-t border-white/10 pt-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#8d285b] text-white shadow-md shadow-[#6c1d45]/30">
+                        <BusFront size={19} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-white">
+                          {assignedBus?.code ?? 'Bus'} · {getRouteDisplayName(selectedRoute)}
+                        </p>
+                        <p className="truncate text-[11px] font-medium text-slate-400">
+                          {assignedBus?.registrationNumber ?? selectedRoute.code} ·{' '}
+                          {assignedDriver?.name ?? 'Assigned Driver'}
                         </p>
                       </div>
-                      <span className="rounded-control bg-warm-grey px-2.5 py-1 text-xs font-semibold tabular-eta text-charcoal dark:bg-asphalt-deep dark:text-road-white">
+                    </div>
+
+                    <div className="shrink-0 rounded-xl bg-white/10 px-2.5 py-1.5 text-right">
+                      <span className="flex items-center justify-end gap-1 text-xs font-extrabold tabular-eta text-[#f2c966]">
+                        <Gauge size={13} aria-hidden="true" />
+                        {speedText}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Road Progress / Arrived Door / Empty Gate inside dark card */}
+                  <div className="mt-4">
+                    {!isTripRunning ? (
+                      <EmptyGateState
+                        title={
+                          activeTrip?.status === 'ended'
+                            ? 'Today’s trip has ended'
+                            : 'No trip running right now'
+                        }
+                        description={`Next scheduled departure for ${getRouteDisplayName(selectedRoute)} is at ${selectedRoute.startTime}.`}
+                        className="px-4 py-5"
+                      />
+                    ) : isArrived ? (
+                      <ArrivedDoorAnimation
+                        arrived={true}
+                        stopName="Anna Engineering College Main Gate"
+                        busNumber={assignedBus?.code}
+                        className="p-4"
+                      />
+                    ) : (
+                      <StatusRoadProgress
+                        progress={statusSummary.progressPercent / 100}
+                        completedStops={completedStopsCount}
+                        totalStops={selectedRoute.stops.length}
+                        nextStopName={nextStopName}
+                        destinationName="Anna Engineering College"
+                        status={badge.status}
+                      />
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {/* Action Row — 2 crisp Figma pills + quick alerts link */}
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('stops')}
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-2xl bg-slate-100 px-4 text-xs font-extrabold text-slate-700 transition-colors hover:bg-slate-200"
+                >
+                  <Route size={15} aria-hidden="true" />
+                  <span>{isTamil ? 'வழித்தட நிறுத்தங்கள்' : 'Route Stops'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('share')}
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-4 text-xs font-extrabold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
+                >
+                  <Share2 size={15} aria-hidden="true" />
+                  <span>{isTamil ? 'பெற்றோர் பகிர்வு' : 'Parent Share'}</span>
+                </button>
+              </div>
+
+              {/* Emerald Privacy Strip */}
+              <div className="mt-3.5 flex items-start gap-2.5 rounded-2xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-900">
+                <ShieldCheck
+                  size={16}
+                  className="mt-0.5 shrink-0 text-emerald-600"
+                  aria-hidden="true"
+                />
+                <p>
+                  {isTamil
+                    ? 'உங்கள் ஒதுக்கப்பட்ட பேருந்து மட்டுமே தெரியும் · பயண GPS 7 நாட்களில் நீக்கப்படும்.'
+                    : 'Only your allocated bus is visible · Trip-only GPS deleted after 7 days.'}{' '}
+                  <Link
+                    href="/privacy"
+                    className="font-bold text-emerald-700 underline underline-offset-2"
+                  >
+                    Privacy
+                  </Link>
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ============================================================
+            3. EXPANDED DETAIL CANVAS (Always Mounted & Visible)
+        ============================================================ */}
+        <section
+          aria-label="Route stops, alerts, and parent sharing"
+          className="bg-[#f5f8f7] px-4 py-8 sm:px-6 md:py-10"
+        >
+          <div className="mx-auto max-w-6xl">
+            {/* Section jump bar on desktop */}
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#6c1d45]">
+                  {isTamil ? 'பயண விவரங்கள்' : 'Commute Workspace'}
+                </p>
+                <h2 className="mt-0.5 text-2xl font-extrabold tracking-[-0.04em] text-slate-950">
+                  {getRouteDisplayName(selectedRoute)} · {selectedRoute.stops.length} Stops
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('stops')}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                    activeTab === 'stops'
+                      ? 'bg-[#6c1d45] text-white'
+                      : 'bg-white text-slate-700 shadow-sm hover:bg-slate-100'
+                  }`}
+                >
+                  {isTamil ? 'நிறுத்தங்கள்' : 'Route Stops'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('alerts')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                    activeTab === 'alerts'
+                      ? 'bg-[#6c1d45] text-white'
+                      : 'bg-white text-slate-700 shadow-sm hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{isTamil ? 'அறிவிப்புகள்' : 'Bus Alerts'}</span>
+                  {alertBadgeCount > 0 && (
+                    <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                      {alertBadgeCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('share')}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                    activeTab === 'share'
+                      ? 'bg-[#6c1d45] text-white'
+                      : 'bg-white text-slate-700 shadow-sm hover:bg-slate-100'
+                  }`}
+                >
+                  {isTamil ? 'பெற்றோர் பகிர்வு' : 'Parent Share'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-12">
+              {/* LEFT COLUMN: ROUTE STOP TIMELINE */}
+              <div id="student-stops" className="scroll-mt-6 lg:col-span-7">
+                <div className="rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                      <h3 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
+                        {isTamil ? 'வழித்தட நிறுத்தங்கள்' : 'Route Stop Timeline'}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {selectedRoute.stops.length} stops · Tap any stop to set it as your boarding stop
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-xl bg-[#f5f8f7] px-3 py-1.5 text-xs font-bold tabular-eta text-slate-800">
                         {selectedRoute.totalDistanceKm.toFixed(1)} km
                       </span>
-                    </CardHeader>
-                    <CardContent>
-                      <div data-testid="stop-timeline">
-                        <StopTimeline
-                          stops={timelineStops}
-                          orientation="vertical"
-                          onSelectStop={handleStopChange}
-                        />
+                      <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                        <MapPin size={13} aria-hidden="true" />
+                        {selectedStop?.name ?? 'Your stop'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div data-testid="stop-timeline">
+                    <StopTimeline
+                      stops={timelineStops}
+                      orientation="vertical"
+                      onSelectStop={handleStopChange}
+                    />
+                  </div>
+
+                  {/* Driver & Vehicle Meta Footer */}
+                  <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl bg-[#f5f8f7] p-4 text-xs sm:grid-cols-3">
+                    <div className="flex items-center gap-2 text-slate-600">
+                      <Bus size={15} className="shrink-0 text-[#6c1d45]" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Bus
+                        </span>
+                        <span className="block truncate font-bold text-slate-900">
+                          {assignedBus?.code ?? 'Assigned'}
+                        </span>
                       </div>
-                    </CardContent>
-                  </Card>
-                </div>
-
-                {/* Secondary Column: Live Map + Alerts + Parent Share */}
-                <div className="space-y-6 lg:col-span-5">
-                  {/* LIVE ROUTE MAP */}
-                  <section id="student-map" className="scroll-mt-20">
-                    <Card padding="none" className="overflow-hidden">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-warm px-4 py-3 dark:border-[#3A3F47]">
-                        <div>
-                          <h2 className="font-display text-base font-bold text-charcoal dark:text-road-white">
-                            Live Route Map
-                          </h2>
-                          <p
-                            data-testid="last-updated"
-                            className="mt-0.5 flex items-center gap-1 text-xs tabular-eta text-ink-muted dark:text-[#C9C5BC]"
-                          >
-                            <Clock className="h-3 w-3" aria-hidden="true" />
-                            <span>Updated {formatClockTime(lastUpdatedTs)}</span>
-                          </p>
-                        </div>
-
-                        <Button
-                          variant={followBus ? 'charcoal' : 'secondary'}
-                          size="sm"
-                          onClick={() => setFollowBus((prev) => !prev)}
-                          leftIcon={<Navigation className="h-3.5 w-3.5" aria-hidden="true" />}
-                        >
-                          {followBus ? 'Following Bus' : 'Follow Bus'}
-                        </Button>
+                    </div>
+                    <div className="flex items-center gap-2 text-slate-600">
+                      <User size={15} className="shrink-0 text-[#6c1d45]" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Driver
+                        </span>
+                        <span className="block truncate font-bold text-slate-900">
+                          {assignedDriver?.name ?? 'Assigned Driver'}
+                        </span>
                       </div>
-
-                      <div className="p-3">
-                        <div
-                          data-testid="live-map"
-                          data-bus-lat={busMarker ? busMarker.lat.toFixed(6) : ''}
-                          data-bus-lng={busMarker ? busMarker.lng.toFixed(6) : ''}
-                          data-step-index={
-                            activeTrip ? String(activeTrip.lastPassedStopIndex) : '-1'
-                          }
-                          role="region"
-                          aria-label="Live bus route map"
-                        >
-                          <BusLiveMap
-                            stops={mapStops}
-                            routePath={selectedRoute.polyline}
-                            coveredPath={coveredPath}
-                            bus={busMarker}
-                            userStopId={selectedStopId}
-                            selectedStopId={selectedStopId}
-                            onStopClick={handleMapStopClick}
-                            followBus={followBus}
-                            heightClassName="h-[340px] sm:h-[380px]"
-                            ariaLabel="Interactive bus route canvas"
-                          />
-                        </div>
+                    </div>
+                    <div className="col-span-2 flex items-center gap-2 text-slate-600 sm:col-span-1">
+                      <Clock size={15} className="shrink-0 text-[#6c1d45]" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Departure
+                        </span>
+                        <span className="block truncate font-bold tabular-eta text-slate-900">
+                          {selectedRoute.startTime}
+                        </span>
                       </div>
-                    </Card>
-                  </section>
-
-                  {/* ALERTS PANEL */}
-                  <section id="student-alerts" className="scroll-mt-20">
-                    <Card>
-                      <CardHeader>
-                        <div>
-                          <CardTitle>Bus Alerts</CardTitle>
-                          <p className="mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]">
-                            Only meaningful updates — no spam notifications.
-                          </p>
-                        </div>
-                        <BellRing
-                          className="h-5 w-5 shrink-0 text-amber-bus"
-                          aria-hidden="true"
-                        />
-                      </CardHeader>
-                      <CardContent className="space-y-3">
-                        <TurnSignalToggle
-                          label="Bus started"
-                          description="Alert when your bus leaves the first stop."
-                          checked={notifications.tripStarted}
-                          onChange={(val) => handleToggleAlert('tripStarted', val)}
-                        />
-                        <TurnSignalToggle
-                          label="10 min from my stop"
-                          description={`Alert when the bus is 10 min from ${selectedStop?.name ?? 'your stop'}.`}
-                          checked={notifications.approaching10m}
-                          onChange={(val) => handleToggleAlert('approaching10m', val)}
-                        />
-                        <TurnSignalToggle
-                          label="Delay > 10 min"
-                          description="Alert immediately if a traffic or weather delay exceeds 10 minutes."
-                          checked={notifications.delayOver10m}
-                          onChange={(val) => handleToggleAlert('delayOver10m', val)}
-                        />
-                        <TurnSignalToggle
-                          label="Route change / breakdown"
-                          description="Urgent transport office notices and breakdown alerts."
-                          checked={notifications.routeChange}
-                          onChange={(val) => handleToggleAlert('routeChange', val)}
-                        />
-
-                        <div className="pt-2">
-                          <Button
-                            variant={pushPermission === 'granted' ? 'secondary' : 'charcoal'}
-                            size="md"
-                            fullWidth
-                            onClick={() => void handleEnablePush()}
-                            leftIcon={<Bell className="h-4 w-4" aria-hidden="true" />}
-                          >
-                            {pushPermission === 'granted'
-                              ? 'Web Push Notifications Enabled'
-                              : pushPermission === 'denied'
-                                ? 'Browser Notifications Blocked (Retry)'
-                                : 'Enable Web Push Notifications'}
-                          </Button>
-                        </div>
-
-                        {/* Recent Route Notices & Updates */}
-                        {(routeNotices.length > 0 || routeNotifications.length > 0) && (
-                          <div className="mt-4 border-t border-border-warm pt-4 dark:border-[#3A3F47]">
-                            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-[#C9C5BC]">
-                              Recent Route Updates
-                            </h3>
-                            <ul className="mt-2.5 space-y-2">
-                              {routeNotices.slice(0, 2).map((notice) => (
-                                <li
-                                  key={notice.id}
-                                  className="rounded-control border border-border-warm bg-warm-grey px-3 py-2.5 text-xs dark:border-[#3A3F47] dark:bg-asphalt-deep"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-semibold text-charcoal dark:text-road-white">
-                                      {notice.title}
-                                    </span>
-                                    <span className="shrink-0 text-[11px] tabular-eta text-ink-muted dark:text-[#A6ADB6]">
-                                      {formatShortTime(notice.createdAt)}
-                                    </span>
-                                  </div>
-                                  <p className="mt-1 leading-relaxed text-ink-muted dark:text-[#C9C5BC]">
-                                    {notice.message}
-                                  </p>
-                                </li>
-                              ))}
-                              {routeNotifications.slice(0, 2).map((entry) => (
-                                <li
-                                  key={entry.id}
-                                  className="rounded-control border border-border-warm bg-surface px-3 py-2 text-xs dark:border-[#3A3F47] dark:bg-asphalt-deep"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-semibold text-charcoal dark:text-road-white">
-                                      {entry.title}
-                                    </span>
-                                    <span className="shrink-0 text-[11px] tabular-eta text-ink-muted dark:text-[#A6ADB6]">
-                                      {formatShortTime(entry.sentAt)}
-                                    </span>
-                                  </div>
-                                  <p className="mt-0.5 text-ink-muted dark:text-[#C9C5BC]">
-                                    {entry.body}
-                                  </p>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </CardContent>
-                    </Card>
-                  </section>
-
-                  {/* PARENT SHARE CARD */}
-                  <section id="student-share" className="scroll-mt-20">
-                    <Card>
-                      <CardHeader>
-                        <div>
-                          <CardTitle>Parent Read-Only Share</CardTitle>
-                          <p className="mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]">
-                            Parents enter this 6-character code at /parent — no college email needed.
-                          </p>
-                        </div>
-                        <KeyRound
-                          className="h-5 w-5 shrink-0 text-amber-bus"
-                          aria-hidden="true"
-                        />
-                      </CardHeader>
-                      <CardContent className="space-y-4">
-                        <div className="flex items-center justify-between gap-3 rounded-control border border-border-warm bg-warm-grey px-4 py-3 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                          <div>
-                            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted dark:text-[#C9C5BC]">
-                              Active Invite Code
-                            </p>
-                            <p
-                              data-testid="parent-invite-code"
-                              className="mt-0.5 font-display text-2xl font-bold tracking-[0.2em] text-charcoal tabular-eta dark:text-amber-bus"
-                            >
-                              {displayedInviteCode}
-                            </p>
-                          </div>
-
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => void handleCopyCode()}
-                            leftIcon={
-                              copiedCode ? (
-                                <Check className="h-4 w-4 text-status-ontime" aria-hidden="true" />
-                              ) : (
-                                <Copy className="h-4 w-4" aria-hidden="true" />
-                              )
-                            }
-                          >
-                            {copiedCode ? 'Copied' : 'Copy'}
-                          </Button>
-                        </div>
-
-                        <div className="flex flex-col gap-2 sm:flex-row">
-                          <Button
-                            variant="primary"
-                            size="md"
-                            fullWidth
-                            data-testid="generate-parent-code"
-                            onClick={handleGenerateParentCode}
-                            leftIcon={<KeyRound className="h-4 w-4" aria-hidden="true" />}
-                          >
-                            Generate Parent Invite Code
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="md"
-                            onClick={() => void handleCopyShareLink()}
-                            leftIcon={
-                              copiedLink ? (
-                                <Check className="h-4 w-4 text-status-ontime" aria-hidden="true" />
-                              ) : (
-                                <Share2 className="h-4 w-4" aria-hidden="true" />
-                              )
-                            }
-                            className="shrink-0"
-                          >
-                            {copiedLink ? 'Link Copied' : 'Copy Link'}
-                          </Button>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </section>
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* Privacy Note Banner */}
-              <div className="mt-6">
-                <PrivacyNoteBanner variant="compact" privacyHref="/privacy" />
-              </div>
-            </PageTransition>
-          </main>
-        </PullToRefreshBus>
+              {/* RIGHT COLUMN: SMART ALERTS + PARENT SHARE */}
+              <div className="space-y-6 lg:col-span-5">
+                {/* BUS ALERTS CARD */}
+                <section
+                  id="student-alerts"
+                  className="scroll-mt-6 rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6"
+                >
+                  <div className="mb-4 flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
+                        {isTamil ? 'பேருந்து அறிவிப்புகள்' : 'Bus Alerts'}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Only meaningful trip alerts — zero spam notifications.
+                      </p>
+                    </div>
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#6c1d45]/10 text-[#6c1d45]">
+                      <BellRing size={19} aria-hidden="true" />
+                    </span>
+                  </div>
 
-        <AppFooter
-          collegeName={COLLEGE_NAME}
-          privacyHref="/privacy"
-          transportContact={TRANSPORT_CONTACT}
-          className="mb-16 md:mb-0"
-        />
-      </div>
+                  <div className="space-y-2.5">
+                    <TurnSignalToggle
+                      label="Bus started"
+                      description="Alert when your bus leaves the first stop."
+                      checked={notifications.tripStarted}
+                      onChange={(val) => handleToggleAlert('tripStarted', val)}
+                    />
+                    <TurnSignalToggle
+                      label="10 min from my stop"
+                      description={`Alert when the bus is 10 min from ${selectedStop?.name ?? 'your stop'}.`}
+                      checked={notifications.approaching10m}
+                      onChange={(val) => handleToggleAlert('approaching10m', val)}
+                    />
+                    <TurnSignalToggle
+                      label="Delay > 10 min"
+                      description="Alert immediately if a traffic or weather delay exceeds 10 minutes."
+                      checked={notifications.delayOver10m}
+                      onChange={(val) => handleToggleAlert('delayOver10m', val)}
+                    />
+                    <TurnSignalToggle
+                      label="Route change / breakdown"
+                      description="Urgent transport office notices and breakdown alerts."
+                      checked={notifications.routeChange}
+                      onChange={(val) => handleToggleAlert('routeChange', val)}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleEnablePush()}
+                    className={`mt-4 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-extrabold transition-colors ${
+                      pushPermission === 'granted'
+                        ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'bg-slate-950 text-white shadow-lg shadow-slate-950/15 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Bell size={15} aria-hidden="true" />
+                    <span>
+                      {pushPermission === 'granted'
+                        ? 'Web Push Notifications Enabled'
+                        : pushPermission === 'denied'
+                          ? 'Browser Notifications Blocked (Retry)'
+                          : 'Enable Web Push Notifications'}
+                    </span>
+                  </button>
+
+                  {/* Recent Route Notices & Updates */}
+                  {(routeNotices.length > 0 || routeNotifications.length > 0) && (
+                    <div className="mt-5 border-t border-slate-100 pt-4">
+                      <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                        Recent Route Updates
+                      </h4>
+                      <ul className="mt-2.5 space-y-2">
+                        {routeNotices.slice(0, 2).map((notice) => (
+                          <li
+                            key={notice.id}
+                            className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">
+                                {notice.title}
+                              </span>
+                              <span className="shrink-0 text-[11px] tabular-eta text-slate-400">
+                                {formatShortTime(notice.createdAt)}
+                              </span>
+                            </div>
+                            <p className="mt-1 leading-relaxed text-slate-600">
+                              {notice.message}
+                            </p>
+                          </li>
+                        ))}
+                        {routeNotifications.slice(0, 2).map((entry) => (
+                          <li
+                            key={entry.id}
+                            className="rounded-2xl border border-slate-100 bg-white px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">
+                                {entry.title}
+                              </span>
+                              <span className="shrink-0 text-[11px] tabular-eta text-slate-400">
+                                {formatShortTime(entry.sentAt)}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-slate-600">{entry.body}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </section>
+
+                {/* PARENT READ-ONLY SHARE CARD */}
+                <section
+                  id="student-share"
+                  className="scroll-mt-6 rounded-[26px] border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6"
+                >
+                  <div className="mb-4 flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-extrabold tracking-[-0.03em] text-slate-950">
+                        {isTamil ? 'பெற்றோர் பகிர்வு' : 'Parent Read-Only Share'}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Parents enter this 6-character code at /parent — no college email needed.
+                      </p>
+                    </div>
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
+                      <KeyRound size={19} aria-hidden="true" />
+                    </span>
+                  </div>
+
+                  {/* Active Invite Code Display */}
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#6c1d45]/15 bg-[#6c1d45]/5 px-4 py-3.5">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#6c1d45]">
+                        Active Invite Code
+                      </p>
+                      <p
+                        data-testid="parent-invite-code"
+                        className="mt-0.5 text-2xl font-extrabold tracking-[0.22em] tabular-eta text-slate-950"
+                      >
+                        {displayedInviteCode}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCode()}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-bold text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
+                    >
+                      {copiedCode ? (
+                        <Check size={14} className="text-emerald-600" aria-hidden="true" />
+                      ) : (
+                        <Copy size={14} aria-hidden="true" />
+                      )}
+                      <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+
+                  <div className="mt-3.5 flex flex-col gap-2 sm:flex-row">
+                    <button
+                      type="button"
+                      data-testid="generate-parent-code"
+                      onClick={handleGenerateParentCode}
+                      className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-4 text-xs font-extrabold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
+                    >
+                      <KeyRound size={15} aria-hidden="true" />
+                      <span>Generate Parent Invite Code</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyShareLink()}
+                      className="flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-4 text-xs font-extrabold text-slate-700 transition-colors hover:bg-slate-200"
+                    >
+                      {copiedLink ? (
+                        <Check size={15} className="text-emerald-600" aria-hidden="true" />
+                      ) : (
+                        <Share2 size={15} aria-hidden="true" />
+                      )}
+                      <span>{copiedLink ? 'Link Copied' : 'Copy Link'}</span>
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Mobile Fixed Bottom Navigation */}
+        <nav
+          aria-label="Student portal navigation"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/90 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+        >
+          <div className="grid h-[68px] grid-cols-4 px-2">
+            {(
+              [
+                { id: 'status', label: 'Map', icon: MapIcon },
+                { id: 'stops', label: 'Stops', icon: Route },
+                { id: 'alerts', label: 'Alerts', icon: Bell, badge: alertBadgeCount },
+                { id: 'share', label: 'Share', icon: Share2 },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => scrollToSection(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
+                    isActive ? 'text-[#6c1d45]' : 'text-slate-500'
+                  }`}
+                >
+                  <span className="relative">
+                    <Icon size={19} aria-hidden="true" />
+                    {'badge' in item && item.badge > 0 && (
+                      <span className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-extrabold text-white">
+                        {item.badge}
+                      </span>
+                    )}
+                  </span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </main>
+
+      <AppFooter
+        collegeName={COLLEGE_NAME}
+        privacyHref="/privacy"
+        transportContact={TRANSPORT_CONTACT}
+      />
     </div>
   );
 }

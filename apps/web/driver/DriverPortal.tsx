@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { motion, useAnimate, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -35,19 +36,13 @@ import {
 } from '@bus-track/shared';
 import {
   AppFooter,
+  Brand,
   BusRoadLoader,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   DelayBanner,
-  DriverEngineButton,
   EmptyGateState,
   PageTransition,
   PrivacyNoteBanner,
   StatusBadge,
-  ThemeToggle,
   TurnSignalToggle,
   type BusStatus,
 } from '@bus-track/ui';
@@ -64,7 +59,7 @@ import {
 } from './offlineQueue';
 
 const COLLEGE_NAME =
-  process.env.NEXT_PUBLIC_COLLEGE_NAME || 'Anna Engineering College, Chennai';
+  process.env.NEXT_PUBLIC_COLLEGE_NAME || 'PSG College of Technology · Anna Engineering College';
 const TRANSPORT_EMAIL =
   process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_EMAIL || 'transport@annaeng.edu.in';
 const TRANSPORT_PHONE =
@@ -113,6 +108,14 @@ const DELAY_PRESETS: readonly DelayPresetOption[] = [
     icon: Ban,
   },
 ];
+
+const NAV_LINKS = [
+  { href: '/student', label: 'Student Map', active: false },
+  { href: '/parent', label: 'Parent', active: false },
+  { href: '/driver', label: 'Driver', active: true },
+  { href: '/admin', label: 'Admin', active: false },
+  { href: '/privacy', label: 'Privacy', active: false },
+] as const;
 
 function mapTripToBadgeStatus(trip: Trip | null): BusStatus {
   if (!trip) return 'idle';
@@ -168,6 +171,8 @@ function formatClockTime(ts: number | null | undefined): string {
 
 export function DriverPortal() {
   const { state, store, ready, pushToast } = useBusData();
+  const prefersReduced = useReducedMotion();
+  const [engineScope, animateEngine] = useAnimate<HTMLButtonElement>();
 
   const [selectedDriverId, setSelectedDriverId] = useState<string>('driver-1');
   const [delayPanelOpen, setDelayPanelOpen] = useState(false);
@@ -284,7 +289,6 @@ export function DriverPortal() {
       }
       const trip = store.getState().trips.find((t) => t.id === item.tripId);
       if (!trip || !trip.sharingLocation) {
-        // Trip already ended; drop stale queued fix cleanly
         return true;
       }
       const updated = store.pushLocationFix(item.tripId, item.fix);
@@ -293,7 +297,6 @@ export function DriverPortal() {
     [store]
   );
 
-  // Initialize IndexedDB/localStorage offline queue and browser online listeners
   useEffect(() => {
     void offlineQueue.init();
     const unsubQueue = offlineQueue.subscribe((snap: OfflineQueueSnapshot) => {
@@ -327,7 +330,6 @@ export function DriverPortal() {
     };
   }, [offlineQueue, sendQueuedItem]);
 
-  // Automatically flush queued fixes with exponential backoff when connectivity resumes
   useEffect(() => {
     if (!isEffectivelyOffline && queueSnapshot.count > 0 && !queueSnapshot.flushing) {
       void offlineQueue
@@ -388,7 +390,6 @@ export function DriverPortal() {
 
   const activeTripId = activeTrip?.id ?? null;
 
-  // Automatic 4-second live GPS pulse + throttled browser geolocation watch while trip is active
   useEffect(() => {
     stopTrackingLoops();
 
@@ -431,7 +432,6 @@ export function DriverPortal() {
               return;
             }
 
-            // Use real device coordinates when physically within 50 km of the campus corridor
             const isNearCorridor =
               routeOrigin !== null &&
               haversineDistanceKm(routeOrigin, {
@@ -465,7 +465,6 @@ export function DriverPortal() {
             }
           },
           () => {
-            // Silently fall back to the demo GPS route simulator
             setGpsSourceLabel('Route GPS simulator active');
           },
           {
@@ -525,6 +524,14 @@ export function DriverPortal() {
   const handleStartTrip = useCallback(() => {
     if (!assignedRoute || !selectedDriver) return;
 
+    if (!isGpsSharingLive && !prefersReduced && engineScope.current) {
+      void animateEngine(
+        engineScope.current,
+        { x: [0, -3, 3, -2, 2, 0] },
+        { duration: 0.3, ease: [0.22, 1, 0.36, 1] }
+      );
+    }
+
     stationaryTrackerRef.current.reset();
     setStationaryPaused(false);
     setStationaryDurationSec(0);
@@ -544,7 +551,7 @@ export function DriverPortal() {
       store.advanceDemoBus(activeTrip.id, AUTO_PULSE_STEP_METERS);
       pushToast({
         title: 'Trip already live',
-        body: `GPS is broadcasting on ${assignedRoute.name}. Use End Trip below when parked.`,
+        body: `GPS is broadcasting on ${assignedRoute.name}. Use the red stop control below when parked.`,
         severity: 'info',
       });
       return;
@@ -561,8 +568,11 @@ export function DriverPortal() {
     }
   }, [
     activeTrip,
+    animateEngine,
     assignedRoute,
+    engineScope,
     isGpsSharingLive,
+    prefersReduced,
     pushToast,
     selectedDriver,
     store,
@@ -757,114 +767,202 @@ export function DriverPortal() {
   const totalStopsCount = assignedRoute?.stops.length ?? 0;
 
   return (
-    <div className="flex min-h-screen flex-col bg-warm-grey dark:bg-asphalt-deep">
-      <header className="border-b border-border-warm bg-surface dark:border-[#3A3F47] dark:bg-asphalt">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+    <div className="flex min-h-[100svh] flex-col bg-[#f5f8f7] text-slate-950">
+      {/* Sticky Frosted WOwBus / PSGiTech PageShell Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-20 max-w-6xl items-center justify-between gap-3 px-4 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3.5">
             <Link
               href="/"
               aria-label="Back to portal home"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-border-warm bg-warm-grey text-charcoal transition-colors hover:border-charcoal dark:border-[#3A3F47] dark:bg-asphalt-deep dark:text-road-white"
+              className="icon-button shrink-0 bg-slate-100 hover:bg-slate-200/80"
             >
-              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+              <ArrowLeft size={19} aria-hidden="true" />
             </Link>
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-charcoal text-amber-bus">
-              <Bus className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="truncate font-display text-lg font-bold leading-tight text-charcoal dark:text-road-white">
-                Driver Console
-              </h1>
-              <p className="truncate text-xs text-ink-muted dark:text-[#C9C5BC]">
-                {assignedBus?.code ?? 'BUS-01'} ·{' '}
-                {assignedRoute?.name ?? 'OMR IT Corridor Express'}
-              </p>
-            </div>
+            <Brand />
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <StatusBadge
-              status={mapTripToBadgeStatus(activeTrip)}
-              label={getBadgeLabel(activeTrip)}
-              pulse={isGpsSharingLive}
-              size="sm"
-            />
-            <ThemeToggle />
+          <div className="flex items-center gap-2">
+            <nav aria-label="Portal navigation" className="hidden items-center gap-1 md:flex">
+              {NAV_LINKS.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={
+                    item.active
+                      ? 'rounded-xl bg-[#6c1d45] px-3.5 py-2 text-xs font-bold text-white shadow-sm'
+                      : 'rounded-xl px-3.5 py-2 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950'
+                  }
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+
+            <span
+              className={
+                isGpsSharingLive
+                  ? 'inline-flex shrink-0 items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200'
+                  : 'inline-flex shrink-0 items-center gap-2 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 ring-1 ring-slate-200'
+              }
+            >
+              <span
+                className={
+                  isGpsSharingLive
+                    ? 'live-dot h-2 w-2 rounded-full bg-emerald-500'
+                    : 'h-2 w-2 rounded-full bg-slate-400'
+                }
+                aria-hidden="true"
+              />
+              {isGpsSharingLive ? 'GPS Live' : 'GPS Off'}
+            </span>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-5 sm:px-6">
-        <PageTransition className="space-y-4">
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-7 sm:px-6 lg:py-10">
+        <PageTransition className="space-y-5">
+          {/* PageShell Eyebrow + Title */}
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
+                Driver Operations Console
+              </p>
+              <h1 className="mt-2 text-3xl font-extrabold tracking-[-0.04em] text-slate-950 md:text-4xl">
+                Trip &amp; Live GPS Control
+              </h1>
+              <p className="mt-1.5 text-sm leading-6 text-slate-500">
+                {assignedBus?.code ?? 'BUS-01'} ·{' '}
+                {assignedRoute?.name ?? 'OMR IT Corridor Express'} · Stopped-operation oversized controls
+              </p>
+            </div>
+            <StatusBadge
+              status={mapTripToBadgeStatus(activeTrip)}
+              label={getBadgeLabel(activeTrip)}
+              pulse={isGpsSharingLive}
+              size="md"
+            />
+          </div>
+
           {/* Mandatory Safety Notice */}
           <div
             role="note"
-            className="flex items-center gap-3 rounded-card border-2 border-charcoal bg-amber-bus-soft px-4 py-3 text-charcoal dark:border-amber-bus dark:bg-asphalt dark:text-road-white"
+            className="flex items-center gap-3.5 rounded-[24px] border border-[#e7b343]/50 bg-[#FEF6E1] px-5 py-3.5 text-slate-950 shadow-sm"
           >
             <span
               aria-hidden="true"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-charcoal text-amber-bus"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#6c1d45] text-[#f2c966]"
             >
               <ShieldAlert className="h-5 w-5" />
             </span>
-            <p className="font-display text-sm font-bold leading-snug sm:text-base">
+            <p className="text-sm font-bold leading-snug sm:text-base">
               Use controls only when the bus is safely stopped
             </p>
           </div>
 
-          {/* Always-Visible GPS Sharing Indicator Banner */}
+          {/* Dark Hero Summary + Always-Visible GPS Privacy Status Card */}
           <section
             role="status"
             aria-live="polite"
             data-testid="driver-gps-indicator"
-            className={
-              isGpsSharingLive
-                ? 'rounded-card border-2 border-status-ontime bg-[#E9F4EE] px-4 py-4 text-charcoal dark:bg-[#1B3025] dark:text-road-white'
-                : 'rounded-card border-2 border-charcoal/30 bg-surface px-4 py-4 text-charcoal dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white'
-            }
+            className="rounded-[28px] bg-slate-950 p-6 text-white shadow-xl"
           >
-            <div className="flex items-start gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex min-w-0 flex-1 items-start gap-4">
+                <span
+                  aria-hidden="true"
+                  className={
+                    isGpsSharingLive
+                      ? 'mt-0.5 grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-700/30'
+                      : 'mt-0.5 grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/10 text-slate-300'
+                  }
+                >
+                  {isGpsSharingLive ? (
+                    <Radio className="h-6 w-6" />
+                  ) : (
+                    <MapPinOff className="h-6 w-6" />
+                  )}
+                </span>
+
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#f2c966]">
+                    {isGpsSharingLive ? 'Broadcast Telemetry Active' : 'Privacy Standby Mode'}
+                  </p>
+                  <p className="mt-1.5 text-lg font-extrabold leading-snug tracking-[-0.02em] text-white sm:text-xl">
+                    {isGpsSharingLive
+                      ? `Live GPS sharing ACTIVE — visible to students on ${assignedRoute?.name ?? 'assigned route'}. Stops immediately when trip ends.`
+                      : 'GPS sharing OFF — location is not tracked'}
+                  </p>
+                  <p className="mt-1.5 text-xs leading-5 text-slate-400">
+                    {isGpsSharingLive
+                      ? stationaryPaused
+                        ? 'Bus stationary for 45 s — GPS polling auto-paused to save battery.'
+                        : `${gpsSourceLabel} · Throttled every ${Math.round(DRIVER_GPS_THROTTLE_MS / 1000)} s`
+                      : isTripPaused
+                        ? 'Trip is paused. Location broadcast is halted until you tap Resume Trip.'
+                        : activeTrip?.status === 'ended'
+                          ? 'Trip ended. GPS watch cleared and bus marked parked.'
+                          : activeTrip?.status === 'arrived'
+                            ? 'Bus reached Anna Engineering College. Tap End Trip below to close shift.'
+                            : 'Tap Start Trip once parked at the origin stop to begin live sharing.'}
+                  </p>
+                </div>
+              </div>
+
               <span
-                aria-hidden="true"
                 className={
                   isGpsSharingLive
-                    ? 'mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-status-ontime text-road-white'
-                    : 'mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-warm-grey text-charcoal dark:bg-asphalt-deep dark:text-[#C9C5BC]'
+                    ? 'inline-flex shrink-0 items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-400/30'
+                    : 'inline-flex shrink-0 items-center gap-2 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-bold text-slate-300 ring-1 ring-white/15'
                 }
               >
-                {isGpsSharingLive ? (
-                  <Radio className="h-5 w-5" />
-                ) : (
-                  <MapPinOff className="h-5 w-5" />
-                )}
+                <span
+                  className={
+                    isGpsSharingLive
+                      ? 'live-dot h-2 w-2 rounded-full bg-emerald-400'
+                      : 'h-2 w-2 rounded-full bg-slate-400'
+                  }
+                  aria-hidden="true"
+                />
+                {isGpsSharingLive ? 'LIVE ON AIR' : 'OFF'}
               </span>
-
-              <div className="min-w-0 flex-1">
-                <p className="font-display text-base font-bold leading-snug">
-                  {isGpsSharingLive
-                    ? `Live GPS sharing ACTIVE — visible to students on ${assignedRoute?.name ?? 'assigned route'}. Stops immediately when trip ends.`
-                    : 'GPS sharing OFF — location is not tracked'}
-                </p>
-                <p className="mt-1 text-xs text-ink-muted dark:text-[#C9C5BC]">
-                  {isGpsSharingLive
-                    ? stationaryPaused
-                      ? 'Bus stationary for 45 s — GPS polling auto-paused to save battery.'
-                      : `${gpsSourceLabel} · Throttled every ${Math.round(DRIVER_GPS_THROTTLE_MS / 1000)} s`
-                    : isTripPaused
-                      ? 'Trip is paused. Location broadcast is halted until you tap Resume Trip.'
-                      : activeTrip?.status === 'ended'
-                        ? 'Trip ended. GPS watch cleared and bus marked parked.'
-                        : activeTrip?.status === 'arrived'
-                          ? 'Bus reached Anna Engineering College. Tap End Trip to close shift.'
-                          : 'Tap Start Trip once parked at the origin stop to begin live sharing.'}
-                </p>
-              </div>
             </div>
+
+            {assignedRoute && assignedBus && (
+              <div className="mt-5 grid grid-cols-2 gap-2.5 border-t border-white/10 pt-5 sm:grid-cols-4">
+                <div className="rounded-2xl bg-white/5 px-3.5 py-2.5">
+                  <p className="text-[11px] font-semibold text-slate-400">Bus &amp; Plate</p>
+                  <p className="mt-0.5 text-sm font-bold text-white">
+                    {assignedBus.code} · {assignedBus.registrationNumber}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white/5 px-3.5 py-2.5">
+                  <p className="text-[11px] font-semibold text-slate-400">Route Departure</p>
+                  <p className="mt-0.5 text-sm font-bold text-[#f2c966] tabular-eta">
+                    {assignedRoute.code} · {assignedRoute.startTime}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white/5 px-3.5 py-2.5">
+                  <p className="text-[11px] font-semibold text-slate-400">Next Stop</p>
+                  <p className="mt-0.5 truncate text-sm font-bold text-white">
+                    {activeTrip?.reachedCollege
+                      ? 'College Main Gate'
+                      : nextStopEta?.stopName ?? assignedRoute.stops[0]?.name ?? 'Origin Stop'}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white/5 px-3.5 py-2.5">
+                  <p className="text-[11px] font-semibold text-slate-400">Progress</p>
+                  <p className="mt-0.5 text-sm font-bold text-emerald-300 tabular-eta">
+                    {passedCount} / {totalStopsCount} stops · {assignedRoute.totalDistanceKm.toFixed(1)} km
+                  </p>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Active Delay Banner */}
           {activeTrip && activeTrip.activeDelayMinutes > 0 && (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <DelayBanner
                 visible
                 severity={
@@ -880,173 +978,192 @@ export function DriverPortal() {
                 delayMinutes={activeTrip.activeDelayMinutes}
                 updatedAt={formatClockTime(activeTrip.updatedAt)}
               />
-              <Button
-                variant="secondary"
-                size="lg"
-                fullWidth
+              <button
+                type="button"
                 data-testid="driver-clear-delay"
                 onClick={handleClearDelay}
-                leftIcon={<CheckCircle2 className="h-5 w-5" aria-hidden="true" />}
-                className="min-h-[56px] font-display font-bold"
+                className="flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl bg-white px-5 text-sm font-bold text-slate-900 shadow-sm ring-1 ring-slate-200 transition-colors hover:bg-slate-50"
               >
+                <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
                 Clear Delay (Back On Time)
-              </Button>
+              </button>
             </div>
           )}
 
-          {/* Assigned Driver / Bus / Route Selector */}
-          <Card>
-            <CardHeader className="mb-3">
+          {/* Assigned Shift & Route Selector Card */}
+          <section className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex items-center justify-between gap-3">
               <div>
-                <CardTitle>Assigned Shift &amp; Route</CardTitle>
-                <p className="mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]">
-                  Select your assigned driver profile and bus before starting
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+                  Shift Assignment
                 </p>
+                <h2 className="mt-1 text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                  Assigned Shift &amp; Route
+                </h2>
               </div>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div>
-                <label
-                  htmlFor="driver-assignment-select"
-                  className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-[#C9C5BC]"
-                >
-                  Driver · Bus · Route
-                </label>
-                <select
-                  id="driver-assignment-select"
-                  data-testid="driver-route-select"
-                  value={selectedDriver?.id ?? 'driver-1'}
-                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
-                    stopTrackingLoops();
-                    stationaryTrackerRef.current.reset();
-                    setStationaryPaused(false);
-                    setStationaryDurationSec(0);
-                    offlineSimDistanceKmRef.current = null;
-                    setDelayPanelOpen(false);
-                    setSelectedDriverId(e.target.value);
-                  }}
-                  className="min-h-[54px] w-full rounded-control border-2 border-border-warm bg-warm-grey px-3.5 py-2.5 font-display text-base font-semibold text-charcoal focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt-deep dark:text-road-white dark:focus:border-amber-bus"
-                >
-                  {state.drivers.map((driver) => {
-                    const bus = state.buses.find(
-                      (b) => b.id === driver.assignedBusId
-                    );
-                    const route = state.routes.find(
-                      (r) => r.id === driver.assignedRouteId
-                    );
-                    return (
-                      <option key={driver.id} value={driver.id}>
-                        {driver.name} — {bus?.code ?? 'BUS'} ·{' '}
-                        {route ? `${route.code} ${route.name}` : 'Unassigned'}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#6c1d45]/10 text-[#6c1d45]">
+                <Bus className="h-5 w-5" aria-hidden="true" />
+              </span>
+            </div>
 
-              {assignedRoute && assignedBus && (
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div className="rounded-control border border-border-warm bg-warm-grey px-3 py-2 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                    <p className="text-[11px] font-medium text-ink-muted dark:text-[#A6ADB6]">
-                      Bus Reg.
-                    </p>
-                    <p className="mt-0.5 font-display text-sm font-bold text-charcoal dark:text-road-white">
-                      {assignedBus.registrationNumber}
-                    </p>
-                  </div>
-                  <div className="rounded-control border border-border-warm bg-warm-grey px-3 py-2 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                    <p className="text-[11px] font-medium text-ink-muted dark:text-[#A6ADB6]">
-                      Route Code
-                    </p>
-                    <p className="mt-0.5 font-display text-sm font-bold text-charcoal dark:text-road-white">
-                      {assignedRoute.code} · {assignedRoute.startTime}
-                    </p>
-                  </div>
-                  <div className="rounded-control border border-border-warm bg-warm-grey px-3 py-2 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                    <p className="text-[11px] font-medium text-ink-muted dark:text-[#A6ADB6]">
-                      Stops
-                    </p>
-                    <p className="mt-0.5 font-display text-sm font-bold tabular-eta text-charcoal dark:text-road-white">
-                      {totalStopsCount} stops
-                    </p>
-                  </div>
-                  <div className="rounded-control border border-border-warm bg-warm-grey px-3 py-2 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                    <p className="text-[11px] font-medium text-ink-muted dark:text-[#A6ADB6]">
-                      Corridor
-                    </p>
-                    <p className="mt-0.5 font-display text-sm font-bold tabular-eta text-charcoal dark:text-road-white">
-                      {assignedRoute.totalDistanceKm.toFixed(1)} km
-                    </p>
+            <div className="mt-4">
+              <label
+                htmlFor="driver-assignment-select"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-[0.12em] text-slate-500"
+              >
+                Driver · Bus · Route
+              </label>
+              <select
+                id="driver-assignment-select"
+                data-testid="driver-route-select"
+                value={selectedDriver?.id ?? 'driver-1'}
+                onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                  stopTrackingLoops();
+                  stationaryTrackerRef.current.reset();
+                  setStationaryPaused(false);
+                  setStationaryDurationSec(0);
+                  offlineSimDistanceKmRef.current = null;
+                  setDelayPanelOpen(false);
+                  setSelectedDriverId(e.target.value);
+                }}
+                className="min-h-[54px] w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-base font-bold text-slate-950 outline-none transition-colors focus:border-emerald-600 focus:bg-white"
+              >
+                {state.drivers.map((driver) => {
+                  const bus = state.buses.find(
+                    (b) => b.id === driver.assignedBusId
+                  );
+                  const route = state.routes.find(
+                    (r) => r.id === driver.assignedRouteId
+                  );
+                  return (
+                    <option key={driver.id} value={driver.id}>
+                      {driver.name} — {bus?.code ?? 'BUS'} ·{' '}
+                      {route ? `${route.code} ${route.name}` : 'Unassigned'}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </section>
+
+          {/* Oversized Primary Driver Trip Controls */}
+          <section className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+                Primary Controls
+              </p>
+              <h2 className="mt-1 text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                Trip Controls
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Oversized high-contrast buttons designed for safe stopped operation
+              </p>
+            </div>
+
+            <div className="space-y-3.5">
+              {/* Oversized Start Trip Button (>= 76px, zero "End Trip" text inside) */}
+              <motion.button
+                ref={engineScope}
+                type="button"
+                data-testid="driver-start-trip"
+                aria-pressed={isGpsSharingLive}
+                onClick={handleStartTrip}
+                whileTap={prefersReduced ? undefined : { scale: 0.985 }}
+                className={
+                  isGpsSharingLive
+                    ? 'relative flex min-h-[80px] w-full flex-col items-center justify-center overflow-hidden rounded-2xl bg-slate-950 px-6 py-4 text-center text-white shadow-xl ring-2 ring-emerald-500/40 transition-colors hover:bg-slate-900 select-none'
+                    : 'relative flex min-h-[80px] w-full flex-col items-center justify-center overflow-hidden rounded-2xl bg-emerald-600 px-6 py-4 text-center text-white shadow-lg shadow-emerald-700/25 transition-colors hover:bg-emerald-700 select-none'
+                }
+              >
+                <div className="flex items-center justify-center gap-3.5">
+                  <span
+                    className={
+                      isGpsSharingLive
+                        ? 'grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-500 text-slate-950'
+                        : 'grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/15 text-white'
+                    }
+                    aria-hidden="true"
+                  >
+                    {isGpsSharingLive ? (
+                      <Radio className="h-5 w-5" />
+                    ) : (
+                      <Play className="h-5 w-5 fill-current translate-x-0.5" />
+                    )}
+                  </span>
+                  <div className="text-left">
+                    <span className="block text-xl font-extrabold leading-tight tracking-[-0.02em]">
+                      {isGpsSharingLive
+                        ? 'Trip Running — Live GPS Active'
+                        : isTripPaused
+                          ? 'Resume Trip'
+                          : 'Start Trip'}
+                    </span>
+                    <span className="mt-0.5 block text-xs font-medium text-white/80">
+                      {isGpsSharingLive
+                        ? 'Broadcasting live route position to students and parents'
+                        : 'Tap once when safely stopped to begin live GPS broadcast'}
+                    </span>
                   </div>
                 </div>
-              )}
-            </CardContent>
-          </Card>
 
-          {/* Oversized Primary Driver Controls */}
-          <Card padding="md">
-            <CardHeader className="mb-4">
-              <div>
-                <CardTitle>Trip Controls</CardTitle>
-                <p className="mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]">
-                  Oversized high-contrast buttons for stopped operation
-                </p>
-              </div>
-            </CardHeader>
-
-            <CardContent className="space-y-3.5">
-              {/* Oversized Start Trip Control (>= 76px) */}
-              <div data-testid="driver-start-trip">
-                <DriverEngineButton
-                  isRunning={isGpsSharingLive}
-                  onToggle={handleStartTrip}
-                  startLabel={isTripPaused ? 'Resume Trip' : 'Start Trip'}
-                  stopLabel="Trip Running — Live GPS Active"
-                  subtitle={
-                    isGpsSharingLive
-                      ? 'Broadcasting live route position to students and parents'
-                      : 'Tap once when safely stopped to begin live GPS broadcast'
-                  }
-                />
-              </div>
+                {isGpsSharingLive && (
+                  <div
+                    aria-hidden="true"
+                    className="mt-3 h-2 w-full max-w-[260px] overflow-hidden rounded-full bg-white/10"
+                  >
+                    <motion.div
+                      className="flex h-full items-center gap-3 px-1"
+                      animate={prefersReduced ? undefined : { x: [0, -28] }}
+                      transition={
+                        prefersReduced
+                          ? undefined
+                          : { duration: 0.65, ease: 'linear', repeat: Infinity }
+                      }
+                    >
+                      {Array.from({ length: 14 }).map((_, i) => (
+                        <span
+                          key={i}
+                          className="block h-[2px] w-4 shrink-0 rounded-full bg-[#f2c966]"
+                        />
+                      ))}
+                    </motion.div>
+                  </div>
+                )}
+              </motion.button>
 
               {/* Pause / Resume & Report Delay */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Button
+                <button
+                  type="button"
                   data-testid="driver-pause-trip"
-                  variant={isTripPaused ? 'primary' : 'secondary'}
-                  size="driver"
-                  fullWidth
                   disabled={!hasOpenTrip}
                   onClick={handlePauseOrResumeTrip}
-                  leftIcon={
-                    isTripPaused ? (
-                      <Play className="h-6 w-6" aria-hidden="true" />
-                    ) : (
-                      <Pause className="h-6 w-6" aria-hidden="true" />
-                    )
+                  className={
+                    isTripPaused
+                      ? 'flex min-h-[68px] w-full items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 px-5 text-base font-bold text-white shadow-lg shadow-emerald-700/20 transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45'
+                      : 'flex min-h-[68px] w-full items-center justify-center gap-2.5 rounded-2xl bg-slate-100 px-5 text-base font-bold text-slate-900 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-45'
                   }
-                  className="min-h-[68px]"
                 >
+                  {isTripPaused ? (
+                    <Play className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <Pause className="h-5 w-5" aria-hidden="true" />
+                  )}
                   {isTripPaused ? 'Resume Trip' : 'Pause Trip'}
-                </Button>
+                </button>
 
-                <Button
+                <button
+                  type="button"
                   data-testid="driver-report-delay"
-                  variant="charcoal"
-                  size="driver"
-                  fullWidth
                   disabled={!hasOpenTrip}
                   aria-expanded={delayPanelOpen}
                   aria-controls="driver-delay-panel"
                   onClick={() => setDelayPanelOpen((open: boolean) => !open)}
-                  leftIcon={
-                    <AlertTriangle className="h-6 w-6" aria-hidden="true" />
-                  }
-                  className="min-h-[68px]"
+                  className="flex min-h-[68px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#6c1d45] px-5 text-base font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637] disabled:cursor-not-allowed disabled:opacity-45"
                 >
+                  <AlertTriangle className="h-5 w-5 text-[#f2c966]" aria-hidden="true" />
                   Report Delay
-                </Button>
+                </button>
               </div>
 
               {/* Delay Presets Panel */}
@@ -1054,22 +1171,21 @@ export function DriverPortal() {
                 <section
                   id="driver-delay-panel"
                   aria-label="Report route delay"
-                  className="space-y-4 rounded-card border-2 border-charcoal bg-warm-grey p-4 dark:border-amber-bus dark:bg-asphalt-deep"
+                  className="space-y-4 rounded-[24px] border border-[#6c1d45]/25 bg-[#f5f8f7] p-5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="font-display text-base font-bold text-charcoal dark:text-road-white">
+                      <h3 className="text-base font-extrabold text-slate-950">
                         Select Delay Reason
                       </h3>
-                      <p className="text-xs text-ink-muted dark:text-[#C9C5BC]">
-                        Sends an instant alert to students &amp; parents without
-                        phone calls.
+                      <p className="text-xs text-slate-500">
+                        Sends an instant alert to students &amp; parents without phone calls.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setDelayPanelOpen(false)}
-                      className="rounded-control border border-border-warm bg-surface px-3 py-1.5 text-xs font-semibold text-charcoal hover:bg-warm-grey dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white"
+                      className="rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100"
                     >
                       Close
                     </button>
@@ -1088,19 +1204,25 @@ export function DriverPortal() {
                           onClick={() => setSelectedDelayReason(preset.reason)}
                           className={
                             isSelected
-                              ? 'flex min-h-[72px] flex-col items-start justify-center rounded-card border-2 border-charcoal bg-amber-bus px-4 py-3 text-left text-charcoal transition-colors'
-                              : 'flex min-h-[72px] flex-col items-start justify-center rounded-card border-2 border-border-warm bg-surface px-4 py-3 text-left text-charcoal transition-colors hover:border-charcoal dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:hover:border-amber-bus'
+                              ? 'flex min-h-[76px] flex-col items-start justify-center rounded-2xl bg-[#6c1d45] px-4 py-3 text-left text-white shadow-md shadow-[#6c1d45]/20 transition-colors'
+                              : 'flex min-h-[76px] flex-col items-start justify-center rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left text-slate-900 transition-colors hover:border-[#6c1d45]/50'
                           }
                         >
-                          <span className="flex items-center gap-2 font-display text-base font-bold">
-                            <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                          <span className="flex items-center gap-2 text-base font-extrabold">
+                            <Icon
+                              className={
+                                isSelected
+                                  ? 'h-5 w-5 shrink-0 text-[#f2c966]'
+                                  : 'h-5 w-5 shrink-0 text-[#6c1d45]'
+                              }
+                            />
                             {preset.label}
                           </span>
                           <span
                             className={
                               isSelected
-                                ? 'mt-0.5 text-xs font-medium text-charcoal/85'
-                                : 'mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]'
+                                ? 'mt-0.5 text-xs font-medium text-white/80'
+                                : 'mt-0.5 text-xs text-slate-500'
                             }
                           >
                             {preset.description}
@@ -1111,7 +1233,7 @@ export function DriverPortal() {
                   </div>
 
                   <div>
-                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-[#C9C5BC]">
+                    <p className="mb-2 text-xs font-bold uppercase tracking-[0.14em] text-slate-500">
                       Estimated Extra Time
                     </p>
                     <div className="grid grid-cols-4 gap-2">
@@ -1126,8 +1248,8 @@ export function DriverPortal() {
                             onClick={() => setSelectedDelayMinutes(mins)}
                             className={
                               active
-                                ? 'min-h-[56px] rounded-control border-2 border-charcoal bg-charcoal font-display text-base font-bold tabular-eta text-amber-bus dark:border-amber-bus'
-                                : 'min-h-[56px] rounded-control border-2 border-border-warm bg-surface font-display text-base font-bold tabular-eta text-charcoal hover:border-charcoal dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white'
+                                ? 'min-h-[54px] rounded-2xl bg-slate-950 text-base font-extrabold tabular-eta text-[#f2c966] shadow-sm'
+                                : 'min-h-[54px] rounded-2xl border border-slate-200 bg-white text-base font-extrabold tabular-eta text-slate-800 hover:border-slate-400'
                             }
                           >
                             +{mins}m
@@ -1140,7 +1262,7 @@ export function DriverPortal() {
                   <div>
                     <label
                       htmlFor="driver-delay-note"
-                      className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-[#C9C5BC]"
+                      className="mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-slate-500"
                     >
                       Optional Short Note for Riders
                     </label>
@@ -1153,79 +1275,77 @@ export function DriverPortal() {
                         setDelayNote(e.target.value)
                       }
                       placeholder="Example: Slow-moving signal traffic near Perungudi"
-                      className="min-h-[48px] w-full rounded-control border border-border-warm bg-surface px-3.5 text-sm text-charcoal placeholder:text-ink-muted focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:placeholder:text-[#A6ADB6]"
+                      className="min-h-[48px] w-full rounded-2xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-600"
                     />
                   </div>
 
-                  <Button
+                  <button
+                    type="button"
                     data-testid="driver-confirm-delay"
-                    variant="primary"
-                    size="driver"
-                    fullWidth
                     onClick={handleConfirmDelay}
-                    leftIcon={
-                      <AlertTriangle className="h-5 w-5" aria-hidden="true" />
-                    }
-                    className="min-h-[68px]"
+                    className="flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#6c1d45] px-5 text-base font-bold text-white shadow-lg shadow-[#6c1d45]/25 transition-colors hover:bg-[#581637]"
                   >
-                    Send +{selectedDelayMinutes} Min Delay Alert
-                  </Button>
+                    <AlertTriangle className="h-5 w-5 text-[#f2c966]" aria-hidden="true" />
+                    Send Delay Alert (+{selectedDelayMinutes} Min)
+                  </button>
                 </section>
               )}
 
               {/* Advance Bus 1 Step (GPS Simulator) */}
-              <Button
+              <button
+                type="button"
                 data-testid="driver-advance-gps"
-                variant="secondary"
-                size="driver"
-                fullWidth
                 disabled={!isGpsSharingLive || Boolean(activeTrip?.reachedCollege)}
                 onClick={handleAdvanceStep}
-                leftIcon={
-                  <Navigation className="h-5 w-5 text-charcoal dark:text-amber-bus" aria-hidden="true" />
-                }
-                className="min-h-[64px] text-base"
+                className="flex min-h-[64px] w-full items-center justify-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 px-5 text-base font-bold text-slate-900 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
               >
+                <Navigation className="h-5 w-5 text-emerald-600" aria-hidden="true" />
                 Advance Bus 1 Step (GPS Simulator)
-              </Button>
+              </button>
 
-              {/* Oversized End Trip Control (>= 64px) */}
-              <Button
+              {/* Oversized End Trip Control (>= 68px) */}
+              <button
+                type="button"
                 data-testid="driver-end-trip"
-                variant="danger"
-                size="driver"
-                fullWidth
                 disabled={!canEndTrip}
                 onClick={handleEndTrip}
-                leftIcon={<Square className="h-5 w-5 fill-current" aria-hidden="true" />}
-                className="min-h-[68px]"
+                className="flex min-h-[68px] w-full items-center justify-center gap-2.5 rounded-2xl bg-rose-600 px-5 text-base font-extrabold text-white shadow-lg shadow-rose-700/20 transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-45"
               >
+                <Square className="h-5 w-5 fill-current" aria-hidden="true" />
                 End Trip &amp; Stop GPS
-              </Button>
-            </CardContent>
-          </Card>
+              </button>
+            </div>
+          </section>
 
           {/* Live Route Telemetry OR Parked State */}
           {hasOpenTrip || activeTrip?.status === 'arrived' ? (
-            <Card>
-              <CardHeader className="mb-3">
-                <CardTitle>Live Bus Telemetry</CardTitle>
-                <span className="text-xs font-medium text-ink-muted dark:text-[#C9C5BC]">
+            <section className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+                    Telemetry Feed
+                  </p>
+                  <h2 className="mt-1 text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                    Live Bus Telemetry
+                  </h2>
+                </div>
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600 tabular-eta">
                   Updated {formatClockTime(activeTrip?.updatedAt)}
                 </span>
-              </CardHeader>
-              <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded-control border border-border-warm bg-warm-grey p-3.5 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                  <p className="flex items-center gap-1.5 text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-4">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                    <Clock className="h-3.5 w-3.5 text-[#6c1d45]" aria-hidden="true" />
                     Next Stop
                   </p>
-                  <p className="mt-1 font-display text-base font-bold text-charcoal dark:text-road-white">
+                  <p className="mt-1.5 text-base font-extrabold text-slate-950">
                     {activeTrip?.reachedCollege
                       ? 'Anna Engineering College'
                       : nextStopEta?.stopName ?? 'Origin Stop'}
                   </p>
-                  <p className="mt-0.5 text-xs font-semibold tabular-eta text-ink-muted dark:text-[#C9C5BC]">
+                  <p className="mt-0.5 text-xs font-semibold tabular-eta text-emerald-700">
                     {activeTrip?.reachedCollege
                       ? 'Arrived at Main Gate'
                       : nextStopEta
@@ -1234,64 +1354,73 @@ export function DriverPortal() {
                   </p>
                 </div>
 
-                <div className="rounded-control border border-border-warm bg-warm-grey p-3.5 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                  <p className="flex items-center gap-1.5 text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-                    <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
+                <div className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-4">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                    <Gauge className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
                     Live Speed
                   </p>
-                  <p className="mt-1 font-display text-2xl font-bold tabular-eta text-charcoal dark:text-road-white">
+                  <p className="mt-1.5 text-2xl font-extrabold tabular-eta text-slate-950">
                     {activeTrip?.currentLocation
                       ? `${Math.round(activeTrip.currentLocation.speedKmh)} km/h`
                       : '0 km/h'}
                   </p>
-                  <p className="mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]">
+                  <p className="mt-0.5 text-xs text-slate-500">
                     {passedCount} of {totalStopsCount} stops passed
                   </p>
                 </div>
 
-                <div className="rounded-control border border-border-warm bg-warm-grey p-3.5 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                  <p className="flex items-center gap-1.5 text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-                    <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                <div className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-4">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                    <Radio className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
                     GPS Accuracy
                   </p>
-                  <p className="mt-1 font-display text-2xl font-bold tabular-eta text-charcoal dark:text-road-white">
+                  <p className="mt-1.5 text-2xl font-extrabold tabular-eta text-slate-950">
                     ±
                     {lastGpsAccuracyM ??
                       Math.round(activeTrip?.currentLocation?.accuracyM ?? 8)}{' '}
                     m
                   </p>
-                  <p className="mt-0.5 text-xs text-ink-muted dark:text-[#C9C5BC]">
+                  <p className="mt-0.5 text-xs text-slate-500">
                     Auto-pulse every {Math.round(AUTO_GPS_PULSE_MS / 1000)} s
                   </p>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
           ) : (
-            <EmptyGateState
-              title="Bus parked — GPS sharing is OFF"
-              description={
-                activeTrip?.status === 'ended'
-                  ? `${assignedBus?.code ?? 'BUS-01'} completed its shift on ${assignedRoute?.name ?? 'this route'}. Location tracking stopped immediately.`
-                  : `${assignedBus?.code ?? 'BUS-01'} is scheduled for ${assignedRoute?.startTime ?? '07:10'} on ${assignedRoute?.name ?? 'this route'}. Tap Start Trip when ready.`
-              }
-            />
+            <div className="rounded-[28px] border border-slate-200 bg-white p-2 shadow-sm">
+              <EmptyGateState
+                title="Bus parked — GPS sharing is OFF"
+                description={
+                  activeTrip?.status === 'ended'
+                    ? `${assignedBus?.code ?? 'BUS-01'} completed its shift on ${assignedRoute?.name ?? 'this route'}. Location tracking stopped immediately.`
+                    : `${assignedBus?.code ?? 'BUS-01'} is scheduled for ${assignedRoute?.startTime ?? '07:10'} on ${assignedRoute?.name ?? 'this route'}. Tap Start Trip when ready.`
+                }
+              />
+            </div>
           )}
 
-          {/* Offline Queue & Battery Status Card */}
-          <Card>
-            <CardHeader className="mb-3">
-              <div className="flex items-center gap-2">
-                <BatteryCharging
-                  className="h-5 w-5 text-charcoal dark:text-amber-bus"
-                  aria-hidden="true"
-                />
-                <CardTitle>Offline Queue &amp; Battery Saver</CardTitle>
+          {/* Offline Queue & Battery Saver Card */}
+          <section className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
+                  <BatteryCharging className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                    Offline Queue &amp; Battery Saver
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    IndexedDB retry buffer and stationary auto-pause
+                  </p>
+                </div>
               </div>
+
               <span
                 className={
                   isEffectivelyOffline
-                    ? 'inline-flex items-center gap-1.5 rounded-full border border-status-delayed/30 bg-[#FDF0EA] px-2.5 py-0.5 text-xs font-semibold text-status-delayed dark:bg-[#362016] dark:text-[#FDBA74]'
-                    : 'inline-flex items-center gap-1.5 rounded-full border border-status-ontime/30 bg-[#E9F4EE] px-2.5 py-0.5 text-xs font-semibold text-status-ontime dark:bg-[#1B3025] dark:text-[#6EE7B7]'
+                    ? 'inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 ring-1 ring-amber-200'
+                    : 'inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200'
                 }
               >
                 {isEffectivelyOffline ? (
@@ -1301,47 +1430,39 @@ export function DriverPortal() {
                 )}
                 {isEffectivelyOffline ? 'Offline Queueing' : 'Online'}
               </span>
-            </CardHeader>
+            </div>
 
-            <CardContent className="space-y-3.5">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <div className="rounded-control border border-border-warm bg-warm-grey p-3 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                  <p className="text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-                    GPS Throttle Interval
-                  </p>
-                  <p className="mt-1 font-display text-lg font-bold tabular-eta text-charcoal dark:text-road-white">
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-3.5">
+                  <p className="text-xs font-bold text-slate-500">GPS Throttle Interval</p>
+                  <p className="mt-1 text-xl font-extrabold tabular-eta text-slate-950">
                     {Math.round(DRIVER_GPS_THROTTLE_MS / 1000)} s
                   </p>
-                  <p className="text-[11px] text-ink-muted dark:text-[#A6ADB6]">
-                    Battery &amp; data optimized
-                  </p>
+                  <p className="text-[11px] text-slate-500">Battery &amp; data optimized</p>
                 </div>
 
-                <div className="rounded-control border border-border-warm bg-warm-grey p-3 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                  <p className="text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-                    Stationary Auto-Pause
-                  </p>
-                  <p className="mt-1 font-display text-lg font-bold text-charcoal dark:text-road-white">
+                <div className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-3.5">
+                  <p className="text-xs font-bold text-slate-500">Stationary Auto-Pause</p>
+                  <p className="mt-1 text-xl font-extrabold text-slate-950">
                     {stationaryPaused ? 'Auto-paused' : 'Active'}
                   </p>
-                  <p className="text-[11px] text-ink-muted dark:text-[#A6ADB6]">
+                  <p className="text-[11px] text-slate-500">
                     {stationaryPaused
                       ? `Stopped ${stationaryDurationSec} s (< ${STATIONARY_SPEED_THRESHOLD_KMH} km/h)`
                       : `Pauses if < ${STATIONARY_SPEED_THRESHOLD_KMH} km/h for 45 s`}
                   </p>
                 </div>
 
-                <div className="rounded-control border border-border-warm bg-warm-grey p-3 dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                  <p className="text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-                    Queued Offline Points
-                  </p>
+                <div className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-3.5">
+                  <p className="text-xs font-bold text-slate-500">Queued Offline Points</p>
                   <p
                     data-testid="driver-offline-queue-count"
-                    className="mt-1 font-display text-lg font-bold tabular-eta text-charcoal dark:text-road-white"
+                    className="mt-1 text-xl font-extrabold tabular-eta text-slate-950"
                   >
                     {queueSnapshot.count}
                   </p>
-                  <p className="text-[11px] text-ink-muted dark:text-[#A6ADB6]">
+                  <p className="text-[11px] text-slate-500">
                     Storage: {queueSnapshot.backend}
                     {queueSnapshot.lastFlushedCount > 0 && queueSnapshot.count === 0
                       ? ` · Last synced ${queueSnapshot.lastFlushedCount}`
@@ -1367,7 +1488,7 @@ export function DriverPortal() {
               </div>
 
               {queueSnapshot.count > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-warm bg-amber-bus-soft px-3.5 py-2.5 text-xs text-charcoal dark:border-[#3A3F47] dark:bg-asphalt-deep dark:text-road-white">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e7b343]/50 bg-[#FEF6E1] px-4 py-3 text-xs font-semibold text-slate-900">
                   <span>
                     {queueSnapshot.count} GPS fix
                     {queueSnapshot.count === 1 ? '' : 'es'} queued locally.
@@ -1376,22 +1497,23 @@ export function DriverPortal() {
                       : ' Ready to upload with exponential backoff.'}
                   </span>
                   {!isEffectivelyOffline && (
-                    <Button
-                      variant="charcoal"
-                      size="sm"
+                    <button
+                      type="button"
                       onClick={handleManualFlush}
-                      loading={queueSnapshot.flushing}
-                      leftIcon={
-                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      }
+                      disabled={queueSnapshot.flushing}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
                     >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${queueSnapshot.flushing ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
                       Sync Now
-                    </Button>
+                    </button>
                   )}
                 </div>
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </section>
 
           <PrivacyNoteBanner variant="compact" privacyHref="/privacy" />
         </PageTransition>

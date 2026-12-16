@@ -8,14 +8,7 @@ import {
   type BusRoute,
   type DriverProfile,
 } from '@bus-track/shared';
-import {
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  StatusBadge,
-} from '@bus-track/ui';
+import { StatusBadge } from '@bus-track/ui';
 
 export interface FleetAssignmentsSectionProps {
   routes: BusRoute[];
@@ -109,17 +102,20 @@ export function FleetAssignmentsSection({
     <div className="space-y-6">
       {/* Route Assignments & Departure Timetables */}
       <section aria-label="Route bus, driver, and timetable assignments">
-        <Card padding="md">
-          <CardHeader>
-            <div>
-              <CardTitle>Route Assignments &amp; Departure Timetables</CardTitle>
-              <p className="mt-1 text-xs text-ink-muted dark:text-[#A6ADB6]">
-                Reassign vehicles or drivers per route and adjust scheduled morning departure times
-              </p>
-            </div>
-          </CardHeader>
+        <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mb-5">
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+              Dispatch Roster
+            </p>
+            <h2 className="mt-1 text-xl font-extrabold tracking-[-0.03em] text-slate-950">
+              Route Assignments &amp; Departure Timetables
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Reassign vehicles or drivers per route and adjust scheduled morning departure times
+            </p>
+          </div>
 
-          <CardContent className="space-y-4">
+          <div className="space-y-4">
             {routes.map((route) => {
               const draft = drafts[route.id] ?? {
                 busId: route.assignedBusId ?? '',
@@ -131,14 +127,14 @@ export function FleetAssignmentsSection({
               return (
                 <div
                   key={route.id}
-                  className="rounded-control border border-border-warm bg-warm-grey p-4 dark:border-[#3A3F47] dark:bg-asphalt-deep"
+                  className="rounded-[22px] border border-slate-200/80 bg-[#f5f8f7] p-5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <p className="font-display text-base font-bold text-charcoal dark:text-road-white">
+                      <p className="text-base font-extrabold text-slate-950">
                         {route.code} · {route.name}
                       </p>
-                      <p className="text-xs text-ink-muted dark:text-[#A6ADB6]">
+                      <p className="text-xs font-medium text-slate-500">
                         {route.stops.length} stops · {route.totalDistanceKm.toFixed(1)} km
                       </p>
                     </div>
@@ -153,7 +149,7 @@ export function FleetAssignmentsSection({
                     <div>
                       <label
                         htmlFor={`assign-bus-${route.id}`}
-                        className="block text-xs font-semibold text-charcoal dark:text-road-white"
+                        className="block text-xs font-bold text-slate-700"
                       >
                         Assigned bus
                       </label>
@@ -163,7 +159,7 @@ export function FleetAssignmentsSection({
                         onChange={(e) =>
                           updateDraft(route.id, { busId: e.target.value })
                         }
-                        className="mt-1 h-10 w-full rounded-control border border-border-warm bg-surface px-3 text-sm text-charcoal focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:focus:border-amber-bus"
+                        className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600"
                       >
                         <option value="">Unassigned</option>
                         {buses.map((bus) => (
@@ -177,7 +173,7 @@ export function FleetAssignmentsSection({
                     <div>
                       <label
                         htmlFor={`assign-driver-${route.id}`}
-                        className="block text-xs font-semibold text-charcoal dark:text-road-white"
+                        className="block text-xs font-bold text-slate-700"
                       >
                         Assigned driver
                       </label>
@@ -187,7 +183,7 @@ export function FleetAssignmentsSection({
                         onChange={(e) =>
                           updateDraft(route.id, { driverId: e.target.value })
                         }
-                        className="mt-1 h-10 w-full rounded-control border border-border-warm bg-surface px-3 text-sm text-charcoal focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:focus:border-amber-bus"
+                        className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600"
                       >
                         <option value="">Unassigned</option>
                         {drivers.map((driver) => (
@@ -201,13 +197,13 @@ export function FleetAssignmentsSection({
                     <div>
                       <label
                         htmlFor={`departure-time-${route.id}`}
-                        className="block text-xs font-semibold text-charcoal dark:text-road-white"
+                        className="block text-xs font-bold text-slate-700"
                       >
                         Departure time (24h)
                       </label>
-                      <div className="relative mt-1">
+                      <div className="relative mt-1.5">
                         <Clock
-                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-bus"
+                          className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6c1d45]"
                           aria-hidden="true"
                         />
                         <input
@@ -221,28 +217,27 @@ export function FleetAssignmentsSection({
                             })
                           }
                           placeholder="07:10"
-                          className="h-10 w-full rounded-control border border-border-warm bg-surface pl-9 pr-3 text-sm text-charcoal tabular-eta focus:border-charcoal focus:outline-none dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:focus:border-amber-bus"
+                          className="h-11 w-full rounded-2xl border border-slate-200 bg-white pl-10 pr-3.5 text-sm font-semibold text-slate-950 tabular-eta outline-none focus:border-emerald-600"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <Button
-                        variant="charcoal"
-                        size="md"
-                        fullWidth
-                        leftIcon={<Save className="h-4 w-4" aria-hidden="true" />}
+                      <button
+                        type="button"
                         onClick={() => handleSaveRoute(route)}
+                        className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-4 text-sm font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
                       >
+                        <Save className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
                         Save Assignment
-                      </Button>
+                      </button>
                     </div>
                   </div>
 
                   {draft.error && (
                     <p
                       role="alert"
-                      className="mt-2 text-xs font-medium text-status-alert"
+                      className="mt-2.5 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 ring-1 ring-rose-200"
                     >
                       {draft.error}
                     </p>
@@ -250,111 +245,111 @@ export function FleetAssignmentsSection({
                 </div>
               );
             })}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </section>
 
       {/* Buses & Drivers Directory */}
       <div className="grid gap-6 lg:grid-cols-2">
         <section aria-label="Registered campus buses">
-          <Card padding="md">
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <BusIcon className="h-5 w-5 text-amber-bus" aria-hidden="true" />
-                <CardTitle>Campus Buses ({buses.length})</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-border-warm text-xs uppercase tracking-wide text-ink-muted dark:border-[#3A3F47] dark:text-[#A6ADB6]">
-                      <th scope="col" className="pb-2.5 pr-3 font-semibold">
-                        Bus
-                      </th>
-                      <th scope="col" className="pb-2.5 pr-3 font-semibold">
-                        Registration
-                      </th>
-                      <th scope="col" className="pb-2.5 pr-3 font-semibold">
-                        Model
-                      </th>
-                      <th scope="col" className="pb-2.5 text-right font-semibold">
-                        Seats
-                      </th>
+          <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#6c1d45]/10 text-[#6c1d45]">
+                <BusIcon className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                Campus Buses ({buses.length})
+              </h2>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs uppercase tracking-[0.12em] text-slate-400">
+                    <th scope="col" className="pb-3 pr-3 font-bold">
+                      Bus
+                    </th>
+                    <th scope="col" className="pb-3 pr-3 font-bold">
+                      Registration
+                    </th>
+                    <th scope="col" className="pb-3 pr-3 font-bold">
+                      Model
+                    </th>
+                    <th scope="col" className="pb-3 text-right font-bold">
+                      Seats
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {buses.map((bus) => (
+                    <tr key={bus.id}>
+                      <td className="py-3.5 pr-3 font-extrabold text-slate-950">
+                        {bus.code}
+                      </td>
+                      <td className="py-3.5 pr-3 text-xs font-semibold text-slate-500 tabular-eta">
+                        {bus.registrationNumber}
+                      </td>
+                      <td className="py-3.5 pr-3 text-xs font-medium text-slate-700">
+                        {bus.model}
+                      </td>
+                      <td className="py-3.5 text-right font-bold text-slate-950 tabular-eta">
+                        {bus.capacity}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-warm dark:divide-[#3A3F47]">
-                    {buses.map((bus) => (
-                      <tr key={bus.id}>
-                        <td className="py-3 pr-3 font-display font-bold text-charcoal dark:text-road-white">
-                          {bus.code}
-                        </td>
-                        <td className="py-3 pr-3 text-xs text-ink-muted tabular-eta dark:text-[#C9C5BC]">
-                          {bus.registrationNumber}
-                        </td>
-                        <td className="py-3 pr-3 text-xs text-charcoal dark:text-road-white">
-                          {bus.model}
-                        </td>
-                        <td className="py-3 text-right font-semibold text-charcoal tabular-eta dark:text-road-white">
-                          {bus.capacity}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </section>
 
         <section aria-label="Assigned campus drivers">
-          <Card padding="md">
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <UserCheck className="h-5 w-5 text-amber-bus" aria-hidden="true" />
-                <CardTitle>Drivers Directory ({drivers.length})</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-border-warm text-xs uppercase tracking-wide text-ink-muted dark:border-[#3A3F47] dark:text-[#A6ADB6]">
-                      <th scope="col" className="pb-2.5 pr-3 font-semibold">
-                        Driver
-                      </th>
-                      <th scope="col" className="pb-2.5 pr-3 font-semibold">
-                        Phone
-                      </th>
-                      <th scope="col" className="pb-2.5 font-semibold">
-                        License
-                      </th>
+          <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
+                <UserCheck className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                Drivers Directory ({drivers.length})
+              </h2>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs uppercase tracking-[0.12em] text-slate-400">
+                    <th scope="col" className="pb-3 pr-3 font-bold">
+                      Driver
+                    </th>
+                    <th scope="col" className="pb-3 pr-3 font-bold">
+                      Phone
+                    </th>
+                    <th scope="col" className="pb-3 font-bold">
+                      License
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {drivers.map((driver) => (
+                    <tr key={driver.id}>
+                      <td className="py-3.5 pr-3">
+                        <p className="font-extrabold text-slate-950">
+                          {driver.name}
+                        </p>
+                        <p className="text-xs text-slate-500">{driver.email}</p>
+                      </td>
+                      <td className="py-3.5 pr-3 text-xs font-semibold text-slate-800 tabular-eta">
+                        {driver.phone}
+                      </td>
+                      <td className="py-3.5 text-xs font-semibold text-slate-500 tabular-eta">
+                        {driver.licenseNumber}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-warm dark:divide-[#3A3F47]">
-                    {drivers.map((driver) => (
-                      <tr key={driver.id}>
-                        <td className="py-3 pr-3">
-                          <p className="font-display font-bold text-charcoal dark:text-road-white">
-                            {driver.name}
-                          </p>
-                          <p className="text-xs text-ink-muted dark:text-[#A6ADB6]">
-                            {driver.email}
-                          </p>
-                        </td>
-                        <td className="py-3 pr-3 text-xs text-charcoal tabular-eta dark:text-road-white">
-                          {driver.phone}
-                        </td>
-                        <td className="py-3 text-xs text-ink-muted tabular-eta dark:text-[#C9C5BC]">
-                          {driver.licenseNumber}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </section>
       </div>
     </div>

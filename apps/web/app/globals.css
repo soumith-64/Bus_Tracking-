@@ -2,16 +2,27 @@
 @tailwind components;
 @tailwind utilities;
 
-@import 'leaflet/dist/leaflet.css';
+@import 'maplibre-gl/dist/maplibre-gl.css';
 @import '../../../packages/ui/src/tokens/theme.css';
 
 @layer base {
+  * {
+    border-color: #e2e8f0;
+  }
+
+  html {
+    color-scheme: light;
+  }
+
   html,
   body {
-    background-color: var(--bg-canvas);
-    color: var(--ink-primary);
-    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    font-family: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+    background: #f5f8f7;
+    color: #020617;
+    min-height: 100svh;
     overflow-x: hidden;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
   }
 
   h1,
@@ -19,41 +30,108 @@
   h3,
   h4,
   .font-display {
-    font-family: var(--font-space-grotesk), system-ui, sans-serif;
+    font-family: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  }
+
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :focus-visible {
+    outline: 3px solid rgb(16 185 129 / 0.45);
+    outline-offset: 2px;
   }
 }
 
-/* Muted warm-grey / charcoal map styling — ZERO blue water or road hues */
-.bus-map-tiles-light .leaflet-tile-pane {
-  filter: grayscale(100%) sepia(10%) contrast(96%) brightness(102%);
+/* WOwBus / PSGiTech Figma Make UI primitives */
+.icon-button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 14px;
+  color: #0f172a;
+  transition: transform 160ms ease, background-color 160ms ease;
 }
 
-.dark .bus-map-tiles-light .leaflet-tile-pane,
-.bus-map-tiles-dark .leaflet-tile-pane {
-  filter: grayscale(100%) invert(90%) contrast(92%) brightness(92%);
+.icon-button:hover {
+  transform: translateY(-1px);
 }
 
-.leaflet-container {
-  background-color: var(--bg-canvas) !important;
-  font-family: var(--font-inter), system-ui, sans-serif !important;
+.map-shade {
+  background: linear-gradient(180deg, rgb(15 23 42 / 0.16) 0%, transparent 100%);
 }
 
-.leaflet-control-attribution {
-  background: rgba(255, 255, 255, 0.85) !important;
-  color: #57606A !important;
-  font-size: 10px !important;
+.wowbus-marker {
+  --route-color: #059669;
+  position: relative;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 4px solid #ffffff;
+  border-radius: 14px;
+  background: var(--route-color);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 0.3);
+  cursor: pointer;
 }
 
-.dark .leaflet-control-attribution {
-  background: rgba(24, 27, 32, 0.88) !important;
-  color: #C9C5BC !important;
+.wowbus-marker svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.leaflet-control-attribution a {
-  color: #1F2328 !important;
-  text-decoration: underline;
+.wowbus-marker.is-live::after {
+  content: '';
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  width: 13px;
+  height: 13px;
+  border: 3px solid #ffffff;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 0 6px rgb(16 185 129 / 0.25);
 }
 
-.dark .leaflet-control-attribution a {
-  color: #F2B01E !important;
+.live-dot {
+  animation: live-pulse 1.7s ease-out infinite;
+}
+
+@keyframes live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(16 185 129 / 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgb(16 185 129 / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(16 185 129 / 0);
+  }
+}
+
+.maplibregl-ctrl-group {
+  border-radius: 14px !important;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 0.14) !important;
+  border: 1px solid rgb(255 255 255 / 0.85) !important;
+}
+
+.maplibregl-popup-content {
+  border-radius: 14px !important;
+  padding: 10px 12px !important;
+  font-family: var(--font-jakarta), system-ui, sans-serif !important;
+  box-shadow: 0 12px 32px rgb(15 23 42 / 0.18) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot {
+    animation: none !important;
+  }
 }

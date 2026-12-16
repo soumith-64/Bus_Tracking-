@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
 import clsx from 'clsx';
-import type * as LeafletNS from 'leaflet';
+import type * as MapLibreNS from 'maplibre-gl';
 import { BusRoadLoader } from '../animations/BusRoadLoader';
 import type { BusMarkerState, LatLngPoint, MapStopPoint } from '../types';
 
@@ -12,6 +12,8 @@ export interface BusLiveMapProps {
   routePath?: LatLngPoint[];
   coveredPath?: LatLngPoint[];
   bus?: BusMarkerState | null;
+  buses?: BusMarkerState[];
+  routeColor?: string;
   selectedStopId?: string | null;
   userStopId?: string | null;
   onStopClick?: (stop: MapStopPoint) => void;
@@ -24,14 +26,14 @@ export interface BusLiveMapProps {
   heightClassName?: string;
   ariaLabel?: string;
   className?: string;
+  controlsPosition?: 'bottom-right' | 'top-right';
+  borderless?: boolean;
 }
 
-const DEFAULT_CENTER: LatLngPoint = { lat: 13.0827, lng: 80.2707 };
-
-function shortestAngleDelta(from: number, to: number): number {
-  const diff = ((to - from + 540) % 360) - 180;
-  return diff;
-}
+const DEFAULT_CENTER: LatLngPoint = { lat: 12.9862, lng: 80.2432 };
+const ROUTE_SOURCE_ID = 'wowbus-route-source';
+const COVERED_SOURCE_ID = 'wowbus-covered-source';
+const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
 function escapeHtml(text: string): string {
   return text
@@ -41,69 +43,96 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildBusMarkerHtml(bearing: number, isLive: boolean, busNumber?: string): string {
-  const pulseRing = isLive
-    ? `<span class="bus-live-pulse" style="position:absolute;inset:-6px;border-radius:9999px;border:2.5px solid #F2B01E;pointer-events:none;"></span>`
-    : '';
-  const badge = busNumber
-    ? `<span style="position:absolute;top:-22px;left:50%;transform:translateX(-50%);background:#1F2328;color:#F2B01E;font-family:var(--font-display,sans-serif);font-size:10px;font-weight:700;padding:1px 6px;border-radius:9999px;white-space:nowrap;border:1px solid #F2B01E;">${escapeHtml(busNumber)}</span>`
-    : '';
+function buildWowBusMarkerEl(
+  routeColor: string,
+  isLive: boolean,
+  busNumber?: string,
+): HTMLDivElement {
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'relative';
+  wrapper.style.display = 'flex';
+  wrapper.style.flexDirection = 'column';
+  wrapper.style.alignItems = 'center';
 
-  return `
-    <div style="position:relative;width:42px;height:42px;display:flex;align-items:center;justify-content:center;">
-      ${pulseRing}
-      ${badge}
-      <div data-bus-rotator style="width:38px;height:38px;display:flex;align-items:center;justify-content:center;transform:rotate(${bearing}deg);">
-        <svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="18" cy="18" r="16" fill="#1F2328" stroke="#FFFFFF" stroke-width="2.2"/>
-          <rect x="11" y="7" width="14" height="22" rx="4" fill="#F2B01E" stroke="#1F2328" stroke-width="1.4"/>
-          <rect x="13" y="9.5" width="10" height="4.5" rx="1.4" fill="#1F2328"/>
-          <rect x="13" y="22.5" width="10" height="3" rx="1" fill="#1F2328" opacity="0.8"/>
-          <polygon points="18,2 21.5,7 14.5,7" fill="#F2B01E"/>
-        </svg>
-      </div>
-    </div>
-  `;
+  if (busNumber) {
+    const label = document.createElement('span');
+    label.textContent = busNumber;
+    label.style.marginBottom = '5px';
+    label.style.padding = '2px 8px';
+    label.style.borderRadius = '9999px';
+    label.style.background = '#020617';
+    label.style.color = '#f2c966';
+    label.style.fontSize = '10px';
+    label.style.fontWeight = '800';
+    label.style.letterSpacing = '0.04em';
+    label.style.whiteSpace = 'nowrap';
+    label.style.boxShadow = '0 4px 12px rgba(2,6,23,0.28)';
+    wrapper.appendChild(label);
+  }
+
+  const badge = document.createElement('div');
+  badge.className = `wowbus-marker${isLive ? ' is-live' : ''}`;
+  badge.style.setProperty('--route-color', routeColor);
+  badge.innerHTML =
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="15" rx="3"/><path d="M6 9h12M8 14h.01M16 14h.01M8 18v2M16 18v2"/></svg>';
+  badge.setAttribute('aria-label', busNumber ? `Live bus ${busNumber}` : 'Live college bus');
+
+  wrapper.appendChild(badge);
+  return wrapper;
 }
 
-function buildStopMarkerHtml(options: {
+function buildStopMarkerEl(options: {
   label?: number;
   passed: boolean;
   isUserStop: boolean;
   isSelected: boolean;
-}): string {
-  const { label, passed, isUserStop, isSelected } = options;
+  name: string;
+}): HTMLButtonElement {
+  const { label, passed, isUserStop, isSelected, name } = options;
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.setAttribute('aria-label', isUserStop ? `${name} (Your stop)` : name);
+  el.style.cursor = 'pointer';
+  el.style.border = 'none';
+  el.style.padding = '0';
+  el.style.background = 'transparent';
+  el.style.display = 'flex';
+  el.style.alignItems = 'center';
+  el.style.justifyContent = 'center';
+
   if (isUserStop || isSelected) {
-    return `
-      <div style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
-        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="13" cy="13" r="11" fill="#F2B01E" stroke="#1F2328" stroke-width="2.4"/>
-          <circle cx="13" cy="13" r="4" fill="#1F2328"/>
-        </svg>
-      </div>
+    el.innerHTML = `
+      <span style="display:flex;align-items:center;gap:4px;background:#6c1d45;color:#ffffff;padding:3px 9px;border-radius:9999px;border:2.5px solid #ffffff;box-shadow:0 6px 18px rgba(15,23,42,0.28);font-size:11px;font-weight:800;white-space:nowrap;">
+        <span style="width:7px;height:7px;border-radius:9999px;background:#f2c966;"></span>
+        ${escapeHtml(isUserStop ? 'Your stop' : name)}
+      </span>
     `;
+    return el;
   }
 
-  const bg = passed ? '#F2B01E' : '#FFFFFF';
-  const stroke = passed ? '#1F2328' : '#2A2E35';
-  const textColor = '#1F2328';
-
-  return `
-    <div style="width:22px;height:22px;border-radius:9999px;background:${bg};border:2px solid ${stroke};display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:${textColor};font-family:var(--font-display,sans-serif);">
+  const bg = passed ? '#059669' : '#ffffff';
+  const color = passed ? '#ffffff' : '#0f172a';
+  const border = passed ? '#ffffff' : '#0f172a';
+  el.innerHTML = `
+    <span style="width:24px;height:24px;border-radius:9999px;background:${bg};color:${color};border:2.5px solid ${border};box-shadow:0 4px 10px rgba(15,23,42,0.22);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;">
       ${label !== undefined ? label : ''}
-    </div>
+    </span>
   `;
+  return el;
 }
 
-function buildDraftPinHtml(): string {
-  return `
-    <div style="width:30px;height:30px;display:flex;align-items:center;justify-content:center;">
-      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="14" cy="14" r="11" fill="#C2410C" stroke="#FFFFFF" stroke-width="2.4"/>
-        <circle cx="14" cy="14" r="4" fill="#FFFFFF"/>
-      </svg>
-    </div>
-  `;
+function buildDraftPinEl(): HTMLDivElement {
+  const el = document.createElement('div');
+  el.style.width = '30px';
+  el.style.height = '30px';
+  el.style.borderRadius = '9999px';
+  el.style.background = '#6c1d45';
+  el.style.border = '3px solid #ffffff';
+  el.style.boxShadow = '0 6px 16px rgba(108,29,69,0.4)';
+  el.style.display = 'grid';
+  el.style.placeItems = 'center';
+  el.innerHTML = '<span style="width:8px;height:8px;border-radius:9999px;background:#f2c966;"></span>';
+  return el;
 }
 
 export function BusLiveMap({
@@ -111,6 +140,8 @@ export function BusLiveMap({
   routePath,
   coveredPath,
   bus,
+  buses,
+  routeColor = '#059669',
   selectedStopId,
   userStopId,
   onStopClick,
@@ -120,101 +151,166 @@ export function BusLiveMap({
   center,
   zoom = 13,
   followBus = false,
-  heightClassName = 'h-[360px] sm:h-[420px]',
+  heightClassName = 'h-[380px] sm:h-[440px]',
   ariaLabel = 'Live college bus route map',
   className,
+  controlsPosition = 'bottom-right',
+  borderless = false,
 }: BusLiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const leafletRef = useRef<typeof LeafletNS | null>(null);
-  const mapRef = useRef<LeafletNS.Map | null>(null);
-  const routeLayerRef = useRef<LeafletNS.LayerGroup | null>(null);
-  const coveredPolylineRef = useRef<LeafletNS.Polyline | null>(null);
-  const stopsLayerRef = useRef<LeafletNS.LayerGroup | null>(null);
-  const draftMarkerRef = useRef<LeafletNS.Marker | null>(null);
-  const busMarkerRef = useRef<LeafletNS.Marker | null>(null);
-  const lastBusMetaRef = useRef<{ isLive: boolean; busNumber?: string } | null>(null);
-
+  const maplibreglRef = useRef<typeof MapLibreNS | null>(null);
+  const mapRef = useRef<MapLibreNS.Map | null>(null);
+  const stopMarkersRef = useRef<MapLibreNS.Marker[]>([]);
+  const extraBusMarkersRef = useRef<MapLibreNS.Marker[]>([]);
+  const primaryBusMarkerRef = useRef<MapLibreNS.Marker | null>(null);
+  const draftMarkerRef = useRef<MapLibreNS.Marker | null>(null);
   const busAnimRef = useRef<number | null>(null);
-  const currentBusPosRef = useRef<{ lat: number; lng: number; bearing: number } | null>(null);
+  const currentBusPosRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastBusMetaRef = useRef<{ isLive: boolean; busNumber?: string; routeColor: string } | null>(
+    null,
+  );
+  const hasFitBoundsRef = useRef(false);
   const onStopClickRef = useRef(onStopClick);
   const onMapClickRef = useRef(onMapClick);
-  const hasFitBoundsRef = useRef(false);
 
   const [isReady, setIsReady] = useState(false);
+  const [styleLoaded, setStyleLoaded] = useState(false);
 
   onStopClickRef.current = onStopClick;
   onMapClickRef.current = onMapClick;
 
-  // Initialize Leaflet dynamically on client only
+  const ensureRouteLayers = useCallback((map: MapLibreNS.Map, color: string) => {
+    if (!map.getSource(ROUTE_SOURCE_ID)) {
+      map.addSource(ROUTE_SOURCE_ID, {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: [] },
+        },
+      });
+      map.addLayer({
+        id: 'wowbus-route-casing',
+        type: 'line',
+        source: ROUTE_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#ffffff',
+          'line-width': 9,
+          'line-opacity': 0.9,
+        },
+      });
+      map.addLayer({
+        id: 'wowbus-route-line',
+        type: 'line',
+        source: ROUTE_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#0f172a',
+          'line-width': 4.5,
+          'line-opacity': 0.78,
+        },
+      });
+    }
+
+    if (!map.getSource(COVERED_SOURCE_ID)) {
+      map.addSource(COVERED_SOURCE_ID, {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: [] },
+        },
+      });
+      map.addLayer({
+        id: 'wowbus-covered-line',
+        type: 'line',
+        source: COVERED_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': color,
+          'line-width': 5.5,
+          'line-opacity': 1,
+        },
+      });
+    }
+  }, []);
+
+  // Initialize MapLibre GL map once
   useEffect(() => {
-    let cancelled = false;
+    let disposed = false;
 
     async function initMap() {
       if (!containerRef.current || mapRef.current) return;
-      const L = await import('leaflet');
-      if (cancelled || !containerRef.current) return;
+      const maplibregl = await import('maplibre-gl');
+      if (disposed || !containerRef.current) return;
 
-      leafletRef.current = L;
+      maplibreglRef.current = maplibregl;
+      if (typeof maplibregl.setWorkerUrl === 'function') {
+        maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
+      }
       const firstStop = stops[0];
       const initialCenter =
         center ??
         (bus ? { lat: bus.lat, lng: bus.lng } : undefined) ??
         (firstStop ? { lat: firstStop.lat, lng: firstStop.lng } : DEFAULT_CENTER);
 
-      const map = L.map(containerRef.current, {
-        center: [initialCenter.lat, initialCenter.lng],
+      const map = new maplibregl.Map({
+        container: containerRef.current,
+        style: MAP_STYLE_URL,
+        center: [initialCenter.lng, initialCenter.lat],
         zoom,
-        zoomControl: false,
-        attributionControl: true,
+        attributionControl: false,
       });
 
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors',
-        maxZoom: 19,
-      }).addTo(map);
+      map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
 
-      routeLayerRef.current = L.layerGroup().addTo(map);
-      stopsLayerRef.current = L.layerGroup().addTo(map);
+      map.on('load', () => {
+        if (disposed) return;
+        ensureRouteLayers(map, routeColor);
+        setStyleLoaded(true);
+      });
+
       mapRef.current = map;
-
       setIsReady(true);
     }
 
     void initMap();
 
     return () => {
-      cancelled = true;
+      disposed = true;
       if (busAnimRef.current !== null) {
         cancelAnimationFrame(busAnimRef.current);
         busAnimRef.current = null;
       }
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
-      routeLayerRef.current = null;
-      coveredPolylineRef.current = null;
-      stopsLayerRef.current = null;
-      busMarkerRef.current = null;
-      lastBusMetaRef.current = null;
+      stopMarkersRef.current.forEach((m) => m.remove());
+      stopMarkersRef.current = [];
+      extraBusMarkersRef.current.forEach((m) => m.remove());
+      extraBusMarkersRef.current = [];
+      primaryBusMarkerRef.current?.remove();
+      primaryBusMarkerRef.current = null;
+      draftMarkerRef.current?.remove();
       draftMarkerRef.current = null;
+      mapRef.current?.remove();
+      mapRef.current = null;
       currentBusPosRef.current = null;
+      lastBusMetaRef.current = null;
       hasFitBoundsRef.current = false;
     };
     // Intentionally initialize once per mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Wire editable click-to-place handler
+  // Editable click-to-place stop handler for Admin
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !isReady) return;
 
-    const handleClick = (event: LeafletNS.LeafletMouseEvent) => {
+    const handleClick = (event: MapLibreNS.MapMouseEvent) => {
       if (!editable) return;
       onMapClickRef.current?.({
-        lat: Number(event.latlng.lat.toFixed(6)),
-        lng: Number(event.latlng.lng.toFixed(6)),
+        lat: Number(event.lngLat.lat.toFixed(6)),
+        lng: Number(event.lngLat.lng.toFixed(6)),
       });
     };
 
@@ -224,345 +320,282 @@ export function BusLiveMap({
     };
   }, [editable, isReady]);
 
-  // Render route polylines & stop markers
+  // Update route polyline & stop markers
   useEffect(() => {
-    const L = leafletRef.current;
+    const maplibregl = maplibreglRef.current;
     const map = mapRef.current;
-    const routeLayer = routeLayerRef.current;
-    const stopsLayer = stopsLayerRef.current;
-    if (!L || !map || !routeLayer || !stopsLayer || !isReady) return;
-
-    routeLayer.clearLayers();
-    stopsLayer.clearLayers();
+    if (!maplibregl || !map || !isReady) return;
 
     const fullCoords: [number, number][] =
       routePath && routePath.length >= 2
-        ? routePath.map((p) => [p.lat, p.lng])
-        : stops.map((s) => [s.lat, s.lng]);
+        ? routePath.map((p) => [p.lng, p.lat])
+        : stops.map((s) => [s.lng, s.lat]);
 
-    if (fullCoords.length >= 2) {
-      // Base charcoal asphalt route line
-      L.polyline(fullCoords, {
-        color: '#2A2E35',
-        weight: 5,
-        opacity: 0.88,
-        lineCap: 'round',
-        lineJoin: 'round',
-      }).addTo(routeLayer);
-
-      // Subtle dashed road centerline
-      L.polyline(fullCoords, {
-        color: '#FFFFFF',
-        weight: 1.5,
-        opacity: 0.55,
-        dashArray: '6 8',
-      }).addTo(routeLayer);
+    if (styleLoaded) {
+      ensureRouteLayers(map, routeColor);
+      const src = map.getSource(ROUTE_SOURCE_ID) as MapLibreNS.GeoJSONSource | undefined;
+      if (src) {
+        src.setData({
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'LineString',
+            coordinates: fullCoords,
+          },
+        });
+      }
+      if (map.getLayer('wowbus-covered-line')) {
+        map.setPaintProperty('wowbus-covered-line', 'line-color', routeColor);
+      }
     }
 
-    // Stop markers
+    // Refresh stop markers
+    stopMarkersRef.current.forEach((m) => m.remove());
+    stopMarkersRef.current = [];
+
     stops.forEach((stop, index) => {
       const isUser = Boolean(stop.isUserStop || (userStopId && stop.id === userStopId));
       const isSelected = Boolean(selectedStopId && stop.id === selectedStopId);
-      const size = isUser || isSelected ? 28 : 22;
-
-      const icon = L.divIcon({
-        className: 'bus-marker-icon',
-        html: buildStopMarkerHtml({
-          label: stop.sequence ?? index + 1,
-          passed: Boolean(stop.passed),
-          isUserStop: isUser,
-          isSelected,
-        }),
-        iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2],
+      const el = buildStopMarkerEl({
+        label: stop.sequence ?? index + 1,
+        passed: Boolean(stop.passed),
+        isUserStop: isUser,
+        isSelected,
+        name: stop.name,
       });
 
-      const marker = L.marker([stop.lat, stop.lng], {
-        icon,
-        title: stop.name,
-        keyboard: true,
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onStopClickRef.current?.(stop);
       });
 
       const etaLine =
         typeof stop.etaMinutes === 'number'
-          ? `<div style="margin-top:2px;font-size:11px;color:#57606A;">ETA: ${
+          ? `<div style="margin-top:3px;font-size:12px;font-weight:700;color:#059669;">ETA: ${
               stop.etaMinutes <= 0 ? 'Arriving' : `${Math.round(stop.etaMinutes)} min`
             }</div>`
           : '';
-      const userTag = isUser
-        ? `<span style="display:inline-block;margin-left:6px;background:#F2B01E;color:#1F2328;padding:0 6px;border-radius:9999px;font-size:10px;font-weight:700;">Your stop</span>`
-        : '';
-
-      marker.bindPopup(
-        `<div style="font-family:var(--font-body,sans-serif);padding:2px 0;">
-          <strong style="font-size:13px;">${escapeHtml(stop.name)}</strong>${userTag}
-          ${etaLine}
-        </div>`,
+      const popup = new maplibregl.Popup({ offset: 16, closeButton: false }).setHTML(
+        `<div><strong style="font-size:13px;color:#020617;">${escapeHtml(stop.name)}</strong>${etaLine}</div>`,
       );
 
-      marker.on('click', () => {
-        onStopClickRef.current?.(stop);
-      });
-
-      marker.addTo(stopsLayer);
+      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([stop.lng, stop.lat])
+        .setPopup(popup)
+        .addTo(map);
+      stopMarkersRef.current.push(marker);
     });
 
-    // Fit bounds cleanly on first data load
     if (!hasFitBoundsRef.current && fullCoords.length >= 2) {
       const reducedMotion =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const bounds = L.latLngBounds(fullCoords);
-      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15, animate: !reducedMotion });
+      const bounds = new maplibregl.LngLatBounds();
+      for (const coord of fullCoords) {
+        bounds.extend(coord);
+      }
+      const isDesktop = (containerRef.current?.clientWidth ?? 0) >= 768;
+      map.fitBounds(bounds, {
+        padding: isDesktop
+          ? { top: 90, bottom: 90, left: 460, right: 80 }
+          : { top: 76, bottom: 72, left: 48, right: 48 },
+        maxZoom: 15,
+        duration: reducedMotion ? 0 : 650,
+      });
       hasFitBoundsRef.current = true;
     }
-  }, [stops, routePath, selectedStopId, userStopId, isReady]);
+  }, [stops, routePath, routeColor, selectedStopId, userStopId, isReady, styleLoaded, ensureRouteLayers]);
 
-  // Update covered amber overlay independently without tearing down route/stop layers
+  // Update covered path GeoJSON independently without recreating markers
   useEffect(() => {
-    const L = leafletRef.current;
     const map = mapRef.current;
-    if (!L || !map || !isReady) return;
+    if (!map || !styleLoaded) return;
 
     const resolvedCovered: [number, number][] =
       coveredPath && coveredPath.length >= 2
-        ? coveredPath.map((p) => [p.lat, p.lng])
-        : stops.filter((s) => s.passed).map((s) => [s.lat, s.lng]);
+        ? coveredPath.map((p) => [p.lng, p.lat])
+        : stops.filter((s) => s.passed).map((s) => [s.lng, s.lat]);
 
     if (bus && resolvedCovered.length >= 1) {
-      resolvedCovered.push([bus.lat, bus.lng]);
+      resolvedCovered.push([bus.lng, bus.lat]);
     }
 
-    if (resolvedCovered.length < 2) {
-      if (coveredPolylineRef.current) {
-        coveredPolylineRef.current.remove();
-        coveredPolylineRef.current = null;
-      }
-      return;
+    const src = map.getSource(COVERED_SOURCE_ID) as MapLibreNS.GeoJSONSource | undefined;
+    if (src) {
+      src.setData({
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: resolvedCovered.length >= 2 ? resolvedCovered : [],
+        },
+      });
     }
+  }, [coveredPath, stops, bus, styleLoaded]);
 
-    if (!coveredPolylineRef.current) {
-      coveredPolylineRef.current = L.polyline(resolvedCovered, {
-        color: '#F2B01E',
-        weight: 5.5,
-        opacity: 1,
-        lineCap: 'round',
-        lineJoin: 'round',
-      }).addTo(map);
-    } else {
-      coveredPolylineRef.current.setLatLngs(resolvedCovered);
-    }
-  }, [coveredPath, stops, bus, isReady]);
-
-  // Render optional Admin draft pin
+  // Render optional Admin draft stop pin
   useEffect(() => {
-    const L = leafletRef.current;
+    const maplibregl = maplibreglRef.current;
     const map = mapRef.current;
-    if (!L || !map || !isReady) return;
+    if (!maplibregl || !map || !isReady) return;
 
     if (!draftPin) {
-      if (draftMarkerRef.current) {
-        draftMarkerRef.current.remove();
-        draftMarkerRef.current = null;
-      }
+      draftMarkerRef.current?.remove();
+      draftMarkerRef.current = null;
       return;
     }
 
     if (!draftMarkerRef.current) {
-      const icon = L.divIcon({
-        className: 'bus-marker-icon',
-        html: buildDraftPinHtml(),
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
-      });
-      draftMarkerRef.current = L.marker([draftPin.lat, draftPin.lng], {
-        icon,
-        zIndexOffset: 700,
-      }).addTo(map);
+      draftMarkerRef.current = new maplibregl.Marker({
+        element: buildDraftPinEl(),
+        anchor: 'center',
+      })
+        .setLngLat([draftPin.lng, draftPin.lat])
+        .addTo(map);
     } else {
-      draftMarkerRef.current.setLatLng([draftPin.lat, draftPin.lng]);
+      draftMarkerRef.current.setLngLat([draftPin.lng, draftPin.lat]);
     }
   }, [draftPin, isReady]);
 
-  // Smoothly interpolate yellow bus marker via requestAnimationFrame
+  // Smoothly interpolate primary WOwBus marker via requestAnimationFrame
   useEffect(() => {
-    const L = leafletRef.current;
+    const maplibregl = maplibreglRef.current;
     const map = mapRef.current;
-    if (!L || !map || !isReady) return;
+    if (!maplibregl || !map || !isReady) return;
 
     if (!bus) {
       if (busAnimRef.current !== null) {
         cancelAnimationFrame(busAnimRef.current);
         busAnimRef.current = null;
       }
-      if (busMarkerRef.current) {
-        busMarkerRef.current.remove();
-        busMarkerRef.current = null;
-      }
+      primaryBusMarkerRef.current?.remove();
+      primaryBusMarkerRef.current = null;
       currentBusPosRef.current = null;
+      lastBusMetaRef.current = null;
       return;
     }
 
     const targetLat = bus.lat;
     const targetLng = bus.lng;
-    const targetBearing = bus.bearing ?? currentBusPosRef.current?.bearing ?? 0;
     const isLive = bus.isLive !== false;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    if (!busMarkerRef.current) {
-      const icon = L.divIcon({
-        className: 'bus-marker-icon',
-        html: buildBusMarkerHtml(targetBearing, isLive, bus.busNumber),
-        iconSize: [42, 42],
-        iconAnchor: [21, 21],
-      });
-      busMarkerRef.current = L.marker([targetLat, targetLng], {
-        icon,
-        zIndexOffset: 1000,
-        title: bus.busNumber ? `Bus ${bus.busNumber}` : 'College Bus',
-      }).addTo(map);
-      currentBusPosRef.current = {
-        lat: targetLat,
-        lng: targetLng,
-        bearing: targetBearing,
-      };
-      lastBusMetaRef.current = { isLive, busNumber: bus.busNumber };
+    const metaChanged =
+      !lastBusMetaRef.current ||
+      lastBusMetaRef.current.isLive !== isLive ||
+      lastBusMetaRef.current.busNumber !== bus.busNumber ||
+      lastBusMetaRef.current.routeColor !== routeColor;
+
+    if (!primaryBusMarkerRef.current || metaChanged) {
+      primaryBusMarkerRef.current?.remove();
+      const el = buildWowBusMarkerEl(routeColor, isLive, bus.busNumber);
+      primaryBusMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([targetLng, targetLat])
+        .addTo(map);
+      currentBusPosRef.current = { lat: targetLat, lng: targetLng };
+      lastBusMetaRef.current = { isLive, busNumber: bus.busNumber, routeColor };
       if (followBus) {
-        const reduced =
-          typeof window !== 'undefined' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        map.panTo([targetLat, targetLng], { animate: !reduced, duration: 0.4 });
+        map.easeTo({ center: [targetLng, targetLat], duration: reducedMotion ? 0 : 450 });
       }
       return;
     }
 
-    // Update icon metadata if live/number changed
-    const marker = busMarkerRef.current;
-    if (
-      !lastBusMetaRef.current ||
-      lastBusMetaRef.current.isLive !== isLive ||
-      lastBusMetaRef.current.busNumber !== bus.busNumber
-    ) {
-      marker.setIcon(
-        L.divIcon({
-          className: 'bus-marker-icon',
-          html: buildBusMarkerHtml(targetBearing, isLive, bus.busNumber),
-          iconSize: [42, 42],
-          iconAnchor: [21, 21],
-        }),
-      );
-      lastBusMetaRef.current = { isLive, busNumber: bus.busNumber };
-    }
-    const prev = currentBusPosRef.current ?? {
-      lat: targetLat,
-      lng: targetLng,
-      bearing: targetBearing,
-    };
-
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const marker = primaryBusMarkerRef.current;
+    const prev = currentBusPosRef.current ?? { lat: targetLat, lng: targetLng };
 
     if (busAnimRef.current !== null) {
       cancelAnimationFrame(busAnimRef.current);
       busAnimRef.current = null;
     }
 
-    const rotator = marker.getElement()?.querySelector<HTMLElement>('[data-bus-rotator]') ?? null;
-
     if (reducedMotion) {
-      marker.setLatLng([targetLat, targetLng]);
-      if (rotator) {
-        rotator.style.transform = `rotate(${targetBearing}deg)`;
-      }
+      marker.setLngLat([targetLng, targetLat]);
       if (currentBusPosRef.current) {
         currentBusPosRef.current.lat = targetLat;
         currentBusPosRef.current.lng = targetLng;
-        currentBusPosRef.current.bearing = targetBearing;
-      } else {
-        currentBusPosRef.current = {
-          lat: targetLat,
-          lng: targetLng,
-          bearing: targetBearing,
-        };
       }
       if (followBus) {
-        map.panTo([targetLat, targetLng], { animate: false });
+        map.jumpTo({ center: [targetLng, targetLat] });
       }
       return;
     }
 
     const startTime = performance.now();
-    const duration = 780;
+    const duration = 750;
     const startLat = prev.lat;
     const startLng = prev.lng;
-    const startBearing = prev.bearing;
-    const deltaBearing = shortestAngleDelta(startBearing, targetBearing);
-
-    if (rotator) {
-      rotator.style.willChange = 'transform';
-    }
 
     const step = (now: number) => {
-      const elapsed = now - startTime;
-      const t = Math.min(1, elapsed / duration);
-      // Cubic ease-out
+      const t = Math.min(1, (now - startTime) / duration);
       const eased = 1 - Math.pow(1 - t, 3);
-
       const nextLat = startLat + (targetLat - startLat) * eased;
       const nextLng = startLng + (targetLng - startLng) * eased;
-      const nextBearing = startBearing + deltaBearing * eased;
 
-      marker.setLatLng([nextLat, nextLng]);
-      if (rotator) {
-        rotator.style.transform = `rotate(${nextBearing}deg)`;
-      }
+      marker.setLngLat([nextLng, nextLat]);
       if (currentBusPosRef.current) {
         currentBusPosRef.current.lat = nextLat;
         currentBusPosRef.current.lng = nextLng;
-        currentBusPosRef.current.bearing = nextBearing;
-      } else {
-        currentBusPosRef.current = {
-          lat: nextLat,
-          lng: nextLng,
-          bearing: nextBearing,
-        };
       }
-
       if (t < 1) {
         busAnimRef.current = requestAnimationFrame(step);
       } else {
-        if (rotator) {
-          rotator.style.willChange = 'auto';
-        }
         busAnimRef.current = null;
       }
     };
 
     busAnimRef.current = requestAnimationFrame(step);
-
     if (followBus) {
-      map.panTo([targetLat, targetLng], { animate: true, duration: 0.5 });
+      map.easeTo({ center: [targetLng, targetLat], duration: 550 });
     }
-  }, [bus, followBus, isReady]);
+  }, [bus, routeColor, followBus, isReady]);
+
+  // Render optional multi-bus markers (for Admin Fleet Overview)
+  useEffect(() => {
+    const maplibregl = maplibreglRef.current;
+    const map = mapRef.current;
+    if (!maplibregl || !map || !isReady) return;
+
+    extraBusMarkersRef.current.forEach((m) => m.remove());
+    extraBusMarkersRef.current = [];
+    if (!buses || buses.length === 0) return;
+
+    buses.forEach((item, idx) => {
+      const color = idx === 0 ? '#059669' : idx === 1 ? '#6c1d45' : '#0f172a';
+      const el = buildWowBusMarkerEl(color, item.isLive !== false, item.busNumber);
+      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([item.lng, item.lat])
+        .addTo(map);
+      extraBusMarkersRef.current.push(marker);
+    });
+  }, [buses, isReady]);
 
   const handleRecenter = useCallback(() => {
     const map = mapRef.current;
-    const L = leafletRef.current;
-    if (!map || !L) return;
+    const maplibregl = maplibreglRef.current;
+    if (!map || !maplibregl) return;
 
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (bus) {
-      map.setView([bus.lat, bus.lng], Math.max(map.getZoom(), 14), {
-        animate: !reducedMotion,
+      map.easeTo({
+        center: [bus.lng, bus.lat],
+        zoom: Math.max(map.getZoom(), 14),
+        duration: reducedMotion ? 0 : 450,
       });
       return;
     }
     if (stops.length >= 2) {
-      const bounds = L.latLngBounds(stops.map((s) => [s.lat, s.lng] as [number, number]));
-      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15, animate: !reducedMotion });
+      const bounds = new maplibregl.LngLatBounds();
+      stops.forEach((s) => bounds.extend([s.lng, s.lat]));
+      map.fitBounds(bounds, {
+        padding: 64,
+        maxZoom: 15,
+        duration: reducedMotion ? 0 : 450,
+      });
     }
   }, [bus, stops]);
 
@@ -577,7 +610,8 @@ export function BusLiveMap({
   return (
     <div
       className={clsx(
-        'bus-map-container bus-map-tiles-light relative w-full overflow-hidden rounded-card border border-border-warm dark:border-[#3A3F47]',
+        'relative w-full overflow-hidden bg-[#dfe8e5]',
+        !borderless && 'rounded-[24px] border border-slate-200/90 shadow-sm',
         heightClassName,
         className,
       )}
@@ -586,30 +620,32 @@ export function BusLiveMap({
     >
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Custom Bus-on-Road loader while Leaflet boots */}
       {!isReady && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-warm-grey dark:bg-asphalt-deep">
-          <BusRoadLoader size="md" label="Loading route map..." />
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#eef3f1]">
+          <BusRoadLoader size="md" label="Loading live vector map..." />
         </div>
       )}
 
-      {/* Editable mode hint badge */}
       {editable && isReady && (
-        <div className="pointer-events-none absolute left-3 top-3 z-[450] inline-flex items-center gap-1.5 rounded-control border border-charcoal bg-amber-bus px-2.5 py-1 text-xs font-semibold text-charcoal">
-          <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+        <div className="pointer-events-none absolute left-4 top-4 z-20 inline-flex items-center gap-1.5 rounded-full bg-[#6c1d45] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
+          <MapPin className="h-3.5 w-3.5 text-[#f2c966]" aria-hidden="true" />
           <span>Click map to place stop pin</span>
         </div>
       )}
 
-      {/* Accessible Zoom & Recenter buttons (replaces Leaflet href="#" zoom anchors) */}
       {isReady && (
-        <div className="absolute bottom-8 right-3 z-[450] flex flex-col gap-1.5">
+        <div
+          className={clsx(
+            'absolute right-4 z-20 flex flex-col gap-1.5',
+            controlsPosition === 'top-right' ? 'top-20' : 'bottom-16 md:bottom-20',
+          )}
+        >
           <button
             type="button"
             onClick={handleZoomIn}
             aria-label="Zoom in"
             title="Zoom in"
-            className="flex h-9 w-9 items-center justify-center rounded-control border border-border-warm bg-surface text-charcoal hover:bg-warm-grey dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:hover:bg-[#323740]"
+            className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -618,7 +654,7 @@ export function BusLiveMap({
             onClick={handleZoomOut}
             aria-label="Zoom out"
             title="Zoom out"
-            className="flex h-9 w-9 items-center justify-center rounded-control border border-border-warm bg-surface text-charcoal hover:bg-warm-grey dark:border-[#3A3F47] dark:bg-asphalt dark:text-road-white dark:hover:bg-[#323740]"
+            className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
           >
             <Minus className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -628,7 +664,7 @@ export function BusLiveMap({
               onClick={handleRecenter}
               aria-label={bus ? 'Center map on bus' : 'Fit route stops in view'}
               title={bus ? 'Center on bus' : 'Fit route'}
-              className="flex h-9 w-9 items-center justify-center rounded-control border border-border-warm bg-surface text-charcoal hover:bg-warm-grey dark:border-[#3A3F47] dark:bg-asphalt dark:text-amber-bus dark:hover:bg-[#323740]"
+              className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-[#6c1d45] shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
             >
               <LocateFixed className="h-4 w-4" aria-hidden="true" />
             </button>

@@ -7,6 +7,7 @@ import {
   Clock,
   Gauge,
   MapPin,
+  Navigation,
   Radio,
   Route as RouteIcon,
   UserCheck,
@@ -14,13 +15,9 @@ import {
 import type { Bus, BusRoute, DriverProfile, Trip } from '@bus-track/shared';
 import {
   BusLiveMap,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   EmptyGateState,
   StatusBadge,
+  type BusMarkerState,
 } from '@bus-track/ui';
 import {
   buildBusMarkerForTrip,
@@ -39,6 +36,8 @@ export interface FleetLiveSectionProps {
   isDemo: boolean;
   onAdvanceDemoBus: (tripId: string) => void;
 }
+
+const ROUTE_ACCENT_COLORS = ['#059669', '#6c1d45', '#0f172a'] as const;
 
 export function FleetLiveSection({
   buses,
@@ -77,10 +76,18 @@ export function FleetLiveSection({
     [trips]
   );
 
+  const selectedRouteIndex = useMemo(() => {
+    const idx = routes.findIndex((r) => r.id === selectedRouteId);
+    return idx >= 0 ? idx : 0;
+  }, [routes, selectedRouteId]);
+
   const selectedRoute = useMemo(
-    () => routes.find((r) => r.id === selectedRouteId) ?? routes[0] ?? null,
-    [routes, selectedRouteId]
+    () => routes[selectedRouteIndex] ?? null,
+    [routes, selectedRouteIndex]
   );
+
+  const selectedRouteColor =
+    ROUTE_ACCENT_COLORS[selectedRouteIndex % ROUTE_ACCENT_COLORS.length] ?? '#059669';
 
   const selectedTrip = useMemo(
     () =>
@@ -113,78 +120,220 @@ export function FleetLiveSection({
     [selectedBus?.code, selectedTrip]
   );
 
+  // All OTHER active buses across the campus fleet rendered simultaneously on the vector map
+  const otherActiveBusMarkers = useMemo<BusMarkerState[]>(() => {
+    const markers: BusMarkerState[] = [];
+    for (const trip of trips) {
+      if (selectedTrip && trip.id === selectedTrip.id) continue;
+      if (!trip.currentLocation) continue;
+      if (
+        trip.status !== 'active' &&
+        trip.status !== 'delayed' &&
+        trip.status !== 'paused'
+      ) {
+        continue;
+      }
+      const matchedBus = buses.find(
+        (b) => b.id === trip.busId || b.assignedRouteId === trip.routeId
+      );
+      const marker = buildBusMarkerForTrip(trip, matchedBus?.code);
+      if (marker) {
+        markers.push(marker);
+      }
+    }
+    return markers;
+  }, [buses, selectedTrip, trips]);
+
   return (
     <div className="space-y-6">
-      {/* Summary KPI strip */}
-      <section aria-label="Fleet status summary" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Card padding="sm">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-              Live buses
-            </span>
-            <Radio className="h-4 w-4 text-status-ontime" aria-hidden="true" />
+      {/* Dark Hero Fleet Telemetry Strip */}
+      <section
+        aria-label="Fleet status summary"
+        className="rounded-[28px] bg-slate-950 p-6 text-white shadow-xl"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#f2c966]">
+              Live Campus Fleet Telemetry
+            </p>
+            <h2 className="mt-1 text-xl font-extrabold tracking-[-0.03em] text-white sm:text-2xl">
+              {activeTripsCount} of {buses.length} buses actively broadcasting
+            </h2>
           </div>
-          <p className="mt-2 font-display text-2xl font-bold text-charcoal tabular-eta dark:text-road-white">
-            {activeTripsCount}
-            <span className="ml-1 text-sm font-medium text-ink-muted dark:text-[#A6ADB6]">
-              / {buses.length}
-            </span>
-          </p>
-        </Card>
+          <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-400/30">
+            <span className="live-dot h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+            MapLibre Vector Feed
+          </span>
+        </div>
 
-        <Card padding="sm">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-              Delayed buses
-            </span>
-            <AlertTriangle className="h-4 w-4 text-status-delayed" aria-hidden="true" />
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-400">Live buses</span>
+              <Radio className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-white tabular-eta">
+              {activeTripsCount}
+              <span className="ml-1 text-sm font-semibold text-slate-400">
+                / {buses.length}
+              </span>
+            </p>
           </div>
-          <p className="mt-2 font-display text-2xl font-bold text-charcoal tabular-eta dark:text-road-white">
-            {delayedTripsCount}
-          </p>
-        </Card>
 
-        <Card padding="sm">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-              Active routes
-            </span>
-            <RouteIcon className="h-4 w-4 text-amber-bus" aria-hidden="true" />
+          <div className="rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-400">Delayed buses</span>
+              <AlertTriangle className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-white tabular-eta">
+              {delayedTripsCount}
+            </p>
           </div>
-          <p className="mt-2 font-display text-2xl font-bold text-charcoal tabular-eta dark:text-road-white">
-            {routes.filter((r) => r.active).length}
-          </p>
-        </Card>
 
-        <Card padding="sm">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-              Active notices
-            </span>
-            <Clock className="h-4 w-4 text-charcoal dark:text-amber-bus" aria-hidden="true" />
+          <div className="rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-400">Active routes</span>
+              <RouteIcon className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-white tabular-eta">
+              {routes.filter((r) => r.active).length}
+            </p>
           </div>
-          <p className="mt-2 font-display text-2xl font-bold text-charcoal tabular-eta dark:text-road-white">
-            {noticesCount}
-          </p>
-        </Card>
+
+          <div className="rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-400">Active notices</span>
+              <Clock className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-white tabular-eta">
+              {noticesCount}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Front-and-Center MapLibre GL Vector Fleet Map */}
+      <section aria-label="Live fleet corridor map">
+        <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+                Real-Time Corridor View
+              </p>
+              <h2 className="mt-1 text-xl font-extrabold tracking-[-0.03em] text-slate-950">
+                Live Corridor Map
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Inspecting {selectedRoute?.name ?? 'fleet'} alongside all {activeTripsCount} active campus buses
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Route map switcher">
+              {routes.map((route) => {
+                const routeTrip = trips.find((t) => t.routeId === route.id);
+                const routeBus = buses.find((b) => b.id === route.assignedBusId);
+                const active = route.id === selectedRoute?.id;
+                return (
+                  <button
+                    key={route.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedRouteId(route.id)}
+                    className={
+                      active
+                        ? 'inline-flex items-center gap-2 rounded-2xl bg-[#6c1d45] px-4 py-2 text-xs font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors'
+                        : 'inline-flex items-center gap-2 rounded-2xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-200'
+                    }
+                  >
+                    <span>
+                      {route.code} · {routeBus?.code ?? route.name}
+                    </span>
+                    {routeTrip?.sharingLocation && (
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 rounded-full bg-emerald-400"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedRoute ? (
+            <div className="space-y-4">
+              <BusLiveMap
+                key={selectedRoute.id}
+                stops={mapStops}
+                routePath={selectedRoute.polyline}
+                bus={busMarker}
+                buses={otherActiveBusMarkers}
+                routeColor={selectedRouteColor}
+                heightClassName="h-[440px] lg:h-[500px]"
+                ariaLabel={`Live map for ${selectedRoute.name}`}
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-4 py-3 text-xs">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-extrabold text-slate-950">
+                    {selectedRoute.code} — {selectedRoute.name}
+                  </p>
+                  <p className="text-slate-500">
+                    Departure {selectedRoute.startTime} · {selectedRoute.stops.length} stops ·{' '}
+                    {selectedRoute.totalDistanceKm.toFixed(1)} km
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  {selectedTrip ? (
+                    <>
+                      <StatusBadge
+                        status={mapTripToStatusBadge(selectedTrip).status}
+                        label={mapTripToStatusBadge(selectedTrip).label}
+                        pulse={selectedTrip.sharingLocation}
+                        size="sm"
+                      />
+                      <span className="font-semibold text-slate-500 tabular-eta">
+                        Updated {formatRelativeTime(selectedTrip.updatedAt)}
+                      </span>
+                    </>
+                  ) : (
+                    <StatusBadge status="idle" label="Not started" size="sm" />
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <EmptyGateState
+              title="No route selected"
+              description="Select a route above to inspect live bus telemetry."
+            />
+          )}
+        </div>
       </section>
 
       {/* Fleet Bus Cards */}
       <section aria-label="Campus fleet status">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-lg font-bold text-charcoal dark:text-road-white">
-            Live Fleet Status
-          </h2>
-          <p className="text-xs text-ink-muted dark:text-[#A6ADB6]">
-            Select any bus to inspect its live corridor on the map
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+              Active Vehicles
+            </p>
+            <h2 className="mt-0.5 text-xl font-extrabold tracking-[-0.03em] text-slate-950">
+              Live Fleet Status
+            </h2>
+          </div>
+          <p className="text-xs font-medium text-slate-500">
+            Select any bus to focus its live corridor above
           </p>
         </div>
 
         {buses.length === 0 ? (
-          <EmptyGateState
-            title="No buses configured"
-            description="Assign a bus to a campus route to begin monitoring live fleet activity."
-          />
+          <div className="rounded-[28px] border border-slate-200 bg-white p-2 shadow-sm">
+            <EmptyGateState
+              title="No buses configured"
+              description="Assign a bus to a campus route to begin monitoring live fleet activity."
+            />
+          </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-3">
             {buses.map((bus) => {
@@ -207,28 +356,32 @@ export function FleetLiveSection({
               const isSelected = Boolean(route && route.id === selectedRoute?.id);
 
               return (
-                <Card
+                <article
                   key={bus.id}
                   data-testid="fleet-bus-card"
-                  variant="interactive"
-                  padding="md"
                   className={
                     isSelected
-                      ? 'border-charcoal ring-1 ring-charcoal dark:border-amber-bus dark:ring-amber-bus'
-                      : undefined
+                      ? 'rounded-[28px] border-2 border-[#6c1d45] bg-white p-6 shadow-md shadow-[#6c1d45]/10 transition-all'
+                      : 'rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm transition-all hover:border-slate-300'
                   }
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-control bg-charcoal text-amber-bus">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={
+                            isSelected
+                              ? 'grid h-9 w-9 place-items-center rounded-xl bg-[#6c1d45] text-[#f2c966]'
+                              : 'grid h-9 w-9 place-items-center rounded-xl bg-slate-950 text-[#f2c966]'
+                          }
+                        >
                           <BusIcon className="h-4 w-4" aria-hidden="true" />
                         </span>
-                        <span className="font-display text-lg font-bold text-charcoal dark:text-road-white">
+                        <span className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
                           {bus.code}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs font-medium text-ink-muted tabular-eta dark:text-[#A6ADB6]">
+                      <p className="mt-1.5 text-xs font-semibold text-slate-500 tabular-eta">
                         {bus.registrationNumber} · {bus.capacity} seats
                       </p>
                     </div>
@@ -240,57 +393,57 @@ export function FleetLiveSection({
                     />
                   </div>
 
-                  <div className="mt-4 space-y-2.5 border-t border-border-warm pt-3 text-sm dark:border-[#3A3F47]">
+                  <div className="mt-4 space-y-3 border-t border-slate-100 pt-4 text-sm">
                     <div>
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted dark:text-[#A6ADB6]">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">
                         Route
                       </p>
-                      <p className="font-display font-semibold text-charcoal dark:text-road-white">
+                      <p className="mt-0.5 font-bold text-slate-950">
                         {route ? `${route.code} · ${route.name}` : 'Unassigned'}
                       </p>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="inline-flex items-center gap-1.5 text-ink-muted dark:text-[#A6ADB6]">
-                        <UserCheck className="h-3.5 w-3.5 text-charcoal dark:text-amber-bus" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+                        <UserCheck className="h-3.5 w-3.5 text-[#6c1d45]" aria-hidden="true" />
                         <span>{driver ? driver.name : 'No driver assigned'}</span>
                       </span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-charcoal tabular-eta dark:text-road-white">
-                        <Gauge className="h-3.5 w-3.5 text-amber-bus" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1 font-bold text-slate-900 tabular-eta">
+                        <Gauge className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
                         {trip?.currentLocation
                           ? `${Math.round(trip.currentLocation.speedKmh)} km/h`
                           : 'Parked'}
                       </span>
                     </div>
 
-                    <div className="rounded-control bg-warm-grey px-3 py-2 dark:bg-asphalt-deep">
+                    <div className="rounded-2xl bg-[#f5f8f7] px-3.5 py-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted dark:text-[#A6ADB6]">
-                          <MapPin className="h-3.5 w-3.5 text-amber-bus" aria-hidden="true" />
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-500">
+                          <MapPin className="h-3.5 w-3.5 text-[#6c1d45]" aria-hidden="true" />
                           <span>Next stop</span>
                         </span>
                         {trip?.activeDelayMinutes ? (
-                          <span className="text-xs font-semibold text-status-delayed tabular-eta">
+                          <span className="text-xs font-bold text-amber-700 tabular-eta">
                             +{trip.activeDelayMinutes} min
                             {trip.activeDelayReason
                               ? ` (${formatDelayReasonLabel(trip.activeDelayReason)})`
                               : ''}
                           </span>
                         ) : (
-                          <span className="text-xs font-medium text-status-ontime">
+                          <span className="text-xs font-bold text-emerald-700">
                             No delay
                           </span>
                         )}
                       </div>
                       <div className="mt-1 flex items-baseline justify-between gap-2">
-                        <p className="truncate text-sm font-semibold text-charcoal dark:text-road-white">
+                        <p className="truncate text-sm font-bold text-slate-950">
                           {trip?.reachedCollege
                             ? 'Anna Engineering College Main Gate'
                             : nextStopEta
                               ? nextStopEta.stopName
                               : route?.stops[0]?.name ?? 'Depot'}
                         </p>
-                        <span className="shrink-0 font-display text-sm font-bold text-charcoal tabular-eta dark:text-amber-bus">
+                        <span className="shrink-0 text-sm font-extrabold text-emerald-700 tabular-eta">
                           {trip?.reachedCollege
                             ? 'Arrived'
                             : nextStopEta
@@ -303,121 +456,37 @@ export function FleetLiveSection({
                     </div>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    <Button
-                      variant={isSelected ? 'charcoal' : 'secondary'}
-                      size="sm"
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
                       disabled={!route}
                       onClick={() => {
                         if (route) setSelectedRouteId(route.id);
                       }}
+                      className={
+                        isSelected
+                          ? 'rounded-2xl bg-[#6c1d45] px-4 py-2 text-xs font-bold text-white shadow-md shadow-[#6c1d45]/20 disabled:opacity-40'
+                          : 'rounded-2xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-200 disabled:opacity-40'
+                      }
                     >
                       {isSelected ? 'Viewing on Map' : 'Track on Map'}
-                    </Button>
+                    </button>
                     {isDemo && trip && trip.sharingLocation && !trip.reachedCollege && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
+                      <button
+                        type="button"
                         onClick={() => onAdvanceDemoBus(trip.id)}
+                        className="inline-flex items-center gap-1 rounded-2xl bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200 transition-colors hover:bg-emerald-100"
                       >
+                        <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
                         Step GPS
-                      </Button>
+                      </button>
                     )}
                   </div>
-                </Card>
+                </article>
               );
             })}
           </div>
         )}
-      </section>
-
-      {/* Combined Live Leaflet Map */}
-      <section aria-label="Live fleet corridor map">
-        <Card padding="md">
-          <CardHeader className="flex-col sm:flex-row sm:items-center">
-            <div>
-              <CardTitle>Live Corridor Map</CardTitle>
-              <p className="mt-1 text-xs text-ink-muted dark:text-[#A6ADB6]">
-                Switch between all {routes.length} routes to view real-time bus position and stop ETAs
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Route map switcher">
-              {routes.map((route) => {
-                const routeTrip = trips.find((t) => t.routeId === route.id);
-                const routeBus = buses.find((b) => b.id === route.assignedBusId);
-                const active = route.id === selectedRoute?.id;
-                return (
-                  <Button
-                    key={route.id}
-                    variant={active ? 'primary' : 'secondary'}
-                    size="sm"
-                    aria-pressed={active}
-                    onClick={() => setSelectedRouteId(route.id)}
-                  >
-                    <span>
-                      {route.code} · {routeBus?.code ?? route.name}
-                    </span>
-                    {routeTrip?.sharingLocation && (
-                      <span
-                        aria-hidden="true"
-                        className="ml-1 inline-block h-2 w-2 rounded-full bg-status-ontime"
-                      />
-                    )}
-                  </Button>
-                );
-              })}
-            </div>
-          </CardHeader>
-
-          <CardContent className="space-y-4">
-            {selectedRoute ? (
-              <>
-                <BusLiveMap
-                  key={selectedRoute.id}
-                  stops={mapStops}
-                  routePath={selectedRoute.polyline}
-                  bus={busMarker}
-                  heightClassName="h-[340px] sm:h-[420px]"
-                  ariaLabel={`Live map for ${selectedRoute.name}`}
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-border-warm bg-warm-grey px-4 py-3 text-xs dark:border-[#3A3F47] dark:bg-asphalt-deep">
-                  <div className="space-y-0.5">
-                    <p className="font-display text-sm font-bold text-charcoal dark:text-road-white">
-                      {selectedRoute.code} — {selectedRoute.name}
-                    </p>
-                    <p className="text-ink-muted dark:text-[#A6ADB6]">
-                      Departure {selectedRoute.startTime} · {selectedRoute.stops.length} stops ·{' '}
-                      {selectedRoute.totalDistanceKm.toFixed(1)} km
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    {selectedTrip ? (
-                      <>
-                        <StatusBadge
-                          status={mapTripToStatusBadge(selectedTrip).status}
-                          label={mapTripToStatusBadge(selectedTrip).label}
-                          pulse={selectedTrip.sharingLocation}
-                          size="sm"
-                        />
-                        <span className="text-ink-muted tabular-eta dark:text-[#A6ADB6]">
-                          Updated {formatRelativeTime(selectedTrip.updatedAt)}
-                        </span>
-                      </>
-                    ) : (
-                      <StatusBadge status="idle" label="Not started" size="sm" />
-                    )}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <EmptyGateState
-                title="No route selected"
-                description="Select a route above to inspect live bus telemetry."
-              />
-            )}
-          </CardContent>
-        </Card>
       </section>
     </div>
   );
