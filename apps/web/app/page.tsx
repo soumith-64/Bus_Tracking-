@@ -3,21 +3,42 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  KeyRound,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
 import { Brand } from '@bus-track/ui';
 import { normalizeInviteCode } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
 
 export default function HomePage() {
   const router = useRouter();
-  const { ready, session, store, signInWithCollegeEmail, signInAsRole } = useBusData();
+  const {
+    ready,
+    authLoading,
+    firebaseConnected,
+    needsEmailLinkConfirmation,
+    session,
+    store,
+    sendEmailLink,
+    completeEmailLink,
+    signInWithCollegeEmail,
+    signInWithGoogle,
+    signInAsRole,
+  } = useBusData();
+
   const [mode, setMode] = useState<'college' | 'parent'>('college');
   const [email, setEmail] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
+  const [linkSentTo, setLinkSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [parentCode, setParentCode] = useState('');
 
-  // Auto-redirect remembered sessions straight to their portal
+  // Auto-redirect authenticated sessions straight to their role portal
   useEffect(() => {
     if (!ready || !session) return;
     if (session.role === 'admin') router.replace('/admin');
@@ -27,18 +48,57 @@ export default function HomePage() {
     else router.replace('/student');
   }, [ready, router, session]);
 
-  const handleCollegeSignIn = (e: React.FormEvent) => {
+  const routeForRole = (role: string) => {
+    if (role === 'admin') router.push('/admin');
+    else if (role === 'management') router.push('/management');
+    else if (role === 'driver') router.push('/driver');
+    else if (role === 'parent') router.push('/parent');
+    else router.push('/student');
+  };
+
+  const handleCollegeSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+
+    // Completing a Firebase email sign-in link opened on another device
+    if (firebaseConnected && needsEmailLinkConfirmation) {
+      const res = await completeEmailLink(email);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      routeForRole(res.role);
+      return;
+    }
+
+    // Live Firebase Passwordless Email Link Auth (@psgitech.ac.in only)
+    if (firebaseConnected) {
+      const res = await sendEmailLink(email, rememberMe);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setLinkSentTo(email.trim().toLowerCase());
+      return;
+    }
+
+    // Local / E2E fallback when Firebase env keys are not configured
     const res = signInWithCollegeEmail(email, rememberMe);
     if (!res.ok) {
       setError(res.error);
       return;
     }
+    routeForRole(res.role);
+  };
+
+  const handleGoogleSignIn = async () => {
     setError(null);
-    if (res.role === 'admin') router.push('/admin');
-    else if (res.role === 'management') router.push('/management');
-    else if (res.role === 'driver') router.push('/driver');
-    else router.push('/student');
+    const res = await signInWithGoogle();
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    routeForRole(res.role);
   };
 
   const handleParentJoin = (e: React.FormEvent) => {
@@ -66,20 +126,32 @@ export default function HomePage() {
           <h1 className="mt-5 max-w-xl text-5xl font-extrabold leading-[1.06] tracking-[-0.05em]">
             Never wait for your college bus again.
           </h1>
+          <p className="mt-5 max-w-md text-sm leading-6 text-slate-400">
+            Passwordless college email verification powered by Firebase Auth. Strictly restricted to verified @psgitech.ac.in accounts.
+          </p>
         </div>
         <p className="text-sm text-slate-500">PSGiTech BusTracking</p>
       </section>
 
-      {/* Right Simple Sign-In Card */}
+      {/* Right Sign-In Card */}
       <section className="flex items-center justify-center p-5 md:p-10">
         <div className="w-full max-w-md rounded-[30px] border border-white bg-white p-6 shadow-2xl shadow-slate-900/10 md:p-9">
           <div className="mb-7 lg:hidden">
             <Brand />
           </div>
 
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
-            Sign in
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
+              {firebaseConnected ? 'Firebase Verified Sign-In' : 'Sign in'}
+            </p>
+            {firebaseConnected && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                Firebase Live
+              </span>
+            )}
+          </div>
+
           <h2 className="mt-2 text-3xl font-extrabold tracking-[-0.04em] text-slate-950">
             PSGiTech BusTracking
           </h2>
@@ -124,102 +196,178 @@ export default function HomePage() {
           </div>
 
           {mode === 'college' ? (
-            <form onSubmit={handleCollegeSignIn} noValidate className="mt-6 space-y-4">
-              <label className="block text-sm font-bold text-slate-900">
-                College email
-                <span className="mt-2 flex h-[52px] items-center gap-3 rounded-2xl border border-slate-200 px-4 focus-within:border-emerald-500">
-                  <Mail size={18} className="text-slate-400" aria-hidden="true" />
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder="rollno@psgitech.ac.in"
-                    data-testid="college-email-input"
-                    className="h-full flex-1 bg-transparent text-sm outline-none"
-                  />
-                </span>
-              </label>
-
-              <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  data-testid="remember-me-checkbox"
-                  className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
-                />
-                Remember me
-              </label>
-
-              {error && (
-                <p
-                  role="alert"
-                  className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700"
-                >
-                  {error}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                data-testid="college-signin-submit"
-                className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-sm font-bold text-white shadow-lg shadow-emerald-700/20 transition-colors hover:bg-emerald-700"
+            linkSentTo ? (
+              <div
+                data-testid="email-link-sent-card"
+                className="mt-6 space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5"
               >
-                Continue
-                <ArrowRight size={17} aria-hidden="true" />
-              </button>
+                <div className="flex items-start gap-3">
+                  <CheckCircle2
+                    size={22}
+                    className="mt-0.5 shrink-0 text-emerald-600"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-950">
+                      Check your college inbox
+                    </h3>
+                    <p className="mt-1 text-xs leading-5 text-slate-700">
+                      We sent a one-tap sign-in link to{' '}
+                      <strong className="text-slate-950">{linkSentTo}</strong>.
+                      Open the email and click the link to sign in without a password.
+                    </p>
+                  </div>
+                </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs font-semibold text-slate-500">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('admin@psgitech.ac.in');
-                    setError(null);
-                  }}
-                  className="hover:text-[#6c1d45]"
-                >
-                  Admin
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('management@psgitech.ac.in');
-                    setError(null);
-                  }}
-                  className="hover:text-[#6c1d45]"
-                >
-                  Management
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('driver1@psgitech.ac.in');
-                    setError(null);
-                  }}
-                  className="hover:text-[#6c1d45]"
-                >
-                  Driver
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('conductor1@psgitech.ac.in');
-                    setError(null);
-                  }}
-                  className="hover:text-[#6c1d45]"
-                >
-                  Conductor
-                </button>
-                <Link href="/privacy" className="hover:text-emerald-700">
-                  Privacy
-                </Link>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={() => void sendEmailLink(linkSentTo, rememberMe)}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-slate-950 px-3.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <RefreshCw size={13} aria-hidden="true" />
+                    Resend link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLinkSentTo(null);
+                      setError(null);
+                    }}
+                    className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    Use another email
+                  </button>
+                </div>
               </div>
-            </form>
+            ) : (
+              <form
+                onSubmit={(e) => void handleCollegeSignIn(e)}
+                noValidate
+                className="mt-6 space-y-4"
+              >
+                {firebaseConnected && needsEmailLinkConfirmation && (
+                  <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
+                    Confirm your @psgitech.ac.in email address to complete your sign-in link.
+                  </p>
+                )}
+
+                <label className="block text-sm font-bold text-slate-900">
+                  College email
+                  <span className="mt-2 flex h-[52px] items-center gap-3 rounded-2xl border border-slate-200 px-4 focus-within:border-emerald-500">
+                    <Mail size={18} className="text-slate-400" aria-hidden="true" />
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      placeholder="rollno@psgitech.ac.in"
+                      data-testid="college-email-input"
+                      className="h-full flex-1 bg-transparent text-sm outline-none"
+                    />
+                  </span>
+                </label>
+
+                <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    data-testid="remember-me-checkbox"
+                    className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                  />
+                  Remember me
+                </label>
+
+                {error && (
+                  <p
+                    role="alert"
+                    className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700"
+                  >
+                    {error}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  data-testid="college-signin-submit"
+                  className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-sm font-bold text-white shadow-lg shadow-emerald-700/20 transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {authLoading
+                    ? 'Sending sign-in link...'
+                    : firebaseConnected
+                    ? needsEmailLinkConfirmation
+                      ? 'Confirm & Sign In'
+                      : 'Send Email Sign-In Link'
+                    : 'Continue'}
+                  <ArrowRight size={17} aria-hidden="true" />
+                </button>
+
+                {firebaseConnected && !needsEmailLinkConfirmation && (
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={() => void handleGoogleSignIn()}
+                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    <ShieldCheck size={17} className="text-[#6c1d45]" aria-hidden="true" />
+                    Sign in with PSGiTech Google (@psgitech.ac.in)
+                  </button>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs font-semibold text-slate-500">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('admin@psgitech.ac.in');
+                      setError(null);
+                    }}
+                    className="hover:text-[#6c1d45]"
+                  >
+                    Admin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('management@psgitech.ac.in');
+                      setError(null);
+                    }}
+                    className="hover:text-[#6c1d45]"
+                  >
+                    Management
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('driver1@psgitech.ac.in');
+                      setError(null);
+                    }}
+                    className="hover:text-[#6c1d45]"
+                  >
+                    Driver
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('conductor1@psgitech.ac.in');
+                      setError(null);
+                    }}
+                    className="hover:text-[#6c1d45]"
+                  >
+                    Conductor
+                  </button>
+                  <Link href="/privacy" className="hover:text-emerald-700">
+                    Privacy
+                  </Link>
+                </div>
+              </form>
+            )
           ) : (
             <form onSubmit={handleParentJoin} className="mt-6 space-y-4">
               <label className="block text-sm font-bold text-slate-900">
@@ -262,7 +410,7 @@ export default function HomePage() {
 
           <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-slate-400">
             <ShieldCheck size={14} className="text-emerald-600" aria-hidden="true" />
-            Only @psgitech.ac.in accounts
+            Verified @psgitech.ac.in college emails only
           </p>
         </div>
       </section>

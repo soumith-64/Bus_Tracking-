@@ -10,12 +10,17 @@ rules_version = '2';
 //
 // Roles & Claims:
 //   - Primary authority: Firebase Auth custom claims
-//       request.auth.token.role in ['student', 'parent', 'driver', 'admin']
+//       request.auth.token.role in ['student', 'parent', 'driver', 'admin', 'management']
 //       request.auth.token.linkedRouteId (string, optional for parents)
 //       request.auth.token.routeId (string, optional for drivers/students)
+//   - Bootstrap verified college emails (when custom claims are not yet set):
+//       request.auth.token.email_verified == true && request.auth.token.email is string:
+//         - admin@psgitech.ac.in, transport@psgitech.ac.in => 'admin'
+//         - management@psgitech.ac.in, principal@psgitech.ac.in => 'management'
 //   - Fallback authority: /users/{uid} document
-//       role: string in ['student', 'parent', 'driver', 'admin']
+//       role: string in ['student', 'parent', 'driver', 'admin', 'management']
 //       routeId: string (immutable for parents on self-update; represents linkedRouteId)
+//   - Driver/Conductor fallback: active document in /drivers/{uid} or /drivers/{verifiedEmail}
 //
 // Collection: buses/{busId}
 //   Required fields:
@@ -75,7 +80,7 @@ rules_version = '2';
 //     - createdAt: timestamp | epoch ms int (immutable once set)
 //     - updatedAt: timestamp | epoch ms int
 //
-// Collection: drivers/{driverId}  [CONTAINS PII — restricted to admin & self]
+// Collection: drivers/{driverId}  [CONTAINS PII — restricted to admin, management & self]
 //   Required fields:
 //     - uid: string (1..128) — Firebase Auth UID of the driver
 //     - name: string (1..120) — driver full name
@@ -85,6 +90,7 @@ rules_version = '2';
 //     - email: string (valid email, <=254)
 //     - licenseNumber: string (1..64)
 //     - employeeId: string (1..64)
+//     - staffRole: string in ['driver', 'conductor']
 //     - busId / assignedBusId: string (1..64) | null
 //     - routeId / assignedRouteId: string (1..64) | null
 //     - active: bool
@@ -134,14 +140,21 @@ rules_version = '2';
 //
 // Collection: users/{uid}  [CONTAINS PII — restricted to owner & admin]
 //   Required fields:
-//     - role: string in ['student', 'parent', 'driver', 'admin']
+//     - role: string in ['student', 'parent', 'driver', 'admin', 'management']
 //             (self-create strictly 'student'; immutable for non-admins)
 //   Optional fields:
 //     - uid: string (must equal doc ID if present; immutable for non-admins)
 //     - email: string (valid email, <=254) | null (immutable for non-admins)
 //     - displayName / name: string (0..100)
 //     - phone: string (0..32) | null
-//     - rollNumber / department / parentInviteCode: string (0..64) | null
+//     - rollNumber: string (0..64) | null
+//     - department: string (0..80) | null
+//     - guardianName: string (0..120) | null
+//     - guardianPhone: string (0..32) | null
+//     - bloodGroup: string (0..16) | null
+//     - address: string (0..250) | null
+//     - seatNumber: string (0..32) | null (immutable for non-admins)
+//     - parentInviteCode: string (0..64) | null (immutable for non-admins)
 //     - routeId: string (0..64) | null (immutable for 'parent' role on self-update)
 //     - stopId: string (0..64) | null
 //     - linkedStudentUid / linkedStudentId: string (1..128) | null (immutable for non-admins)
@@ -182,6 +195,58 @@ rules_version = '2';
 //
 // Collection: notificationsLog/{logId}  [SERVER-ONLY WRITES — admin read only]
 //   Written exclusively by Cloud Functions / Admin SDK.
+//
+// Collection: allocations/{allocId}  [StudentBusAllocation — admin write; scoped read]
+//   Required fields:
+//     - email: string (valid email, <=254)
+//     - studentName: string (1..120)
+//     - busId: string (0..64)
+//     - routeId: string (1..64)
+//     - allocatedAt: timestamp | epoch ms int
+//     - allocatedBy: string (1..128)
+//   Optional fields:
+//     - stopId: string (0..64) | null
+//     - updatedAt: timestamp | epoch ms int
+//
+// Collection: busChangeRequests/{requestId}  [BusChangeRequest — student create pending; admin review]
+//   Required fields:
+//     - studentEmail: string (valid email, <=254)
+//     - studentName: string (1..120)
+//     - requestedRouteId: string (1..64)
+//     - travelDate: string (1..32)
+//     - reason: string (1..300)
+//     - status: string in ['pending', 'approved', 'rejected']
+//     - createdAt: timestamp | epoch ms int (immutable once set)
+//   Optional fields:
+//     - id: string (1..64)
+//     - fromRouteId: string (0..64) | null
+//     - requestedBusId: string (0..64) | null
+//     - reviewedAt: timestamp | epoch ms int | null
+//     - reviewedBy: string (0..128) | null
+//     - adminNote: string (0..300) | null
+//     - updatedAt: timestamp | epoch ms int
+//
+// Collection: grievances/{grievanceId}  [Grievance — PSG users submit; admin/management oversee]
+//   Required fields:
+//     - ticketNo: string (1..32)
+//     - submittedByEmail: string (valid email, <=254)
+//     - submittedByName: string (1..120)
+//     - submittedByRole: string in ['student', 'parent', 'driver', 'admin', 'management']
+//     - category: string in ['delay', 'safety', 'bus_condition', 'route_stop', 'staff_behavior', 'allocation', 'other']
+//     - priority: string in ['low', 'medium', 'high', 'urgent']
+//     - status: string in ['open', 'in_progress', 'resolved', 'closed']
+//     - subject: string (1..160)
+//     - description: string (1..2000)
+//     - escalated: bool
+//     - resolutionNote: string (0..2000)
+//     - comments: list (0..50 validated GrievanceComment maps)
+//     - createdAt: timestamp | epoch ms int (immutable once set)
+//     - updatedAt: timestamp | epoch ms int
+//   Optional fields:
+//     - id: string (1..64)
+//     - routeId: string (0..64) | null
+//     - busCode: string (0..32) | null
+//     - reviewedBy: string (0..128) | null
 // ===============================================================
 
 service cloud.firestore {
@@ -199,6 +264,56 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == uid;
     }
 
+    function hasAuthEmail() {
+      return isAuthenticated()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0;
+    }
+
+    function hasVerifiedEmail() {
+      return hasAuthEmail()
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email_verified == true;
+    }
+
+    function isPsgCollegeUser() {
+      return hasAuthEmail()
+        && request.auth.token.email.lower().matches('^[a-z0-9._%+-]+@psgitech\\.ac\\.in$');
+    }
+
+    function matchesAuthEmail(emailVal) {
+      return hasAuthEmail()
+        && emailVal is string
+        && (emailVal == request.auth.token.email
+            || emailVal == request.auth.token.email.lower()
+            || emailVal.lower() == request.auth.token.email.lower());
+    }
+
+    function matchesVerifiedAuthEmail(emailVal) {
+      return hasVerifiedEmail()
+        && emailVal is string
+        && (emailVal == request.auth.token.email
+            || emailVal == request.auth.token.email.lower()
+            || emailVal.lower() == request.auth.token.email.lower());
+    }
+
+    function isBootstrapAdminEmail() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() in [
+          'admin@psgitech.ac.in',
+          'transport@psgitech.ac.in'
+        ];
+    }
+
+    function isBootstrapManagementEmail() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() in [
+          'management@psgitech.ac.in',
+          'principal@psgitech.ac.in'
+        ];
+    }
+
     function userDocPath() {
       return /databases/$(database)/documents/users/$(request.auth.uid);
     }
@@ -207,29 +322,52 @@ service cloud.firestore {
       return isAuthenticated()
         && ('role' in request.auth.token)
         && request.auth.token.role is string
-        && request.auth.token.role in ['student', 'parent', 'driver', 'admin'];
+        && request.auth.token.role in ['student', 'parent', 'driver', 'admin', 'management'];
     }
 
     function hasUserDoc() {
       return isAuthenticated() && exists(userDocPath());
     }
 
+    // Resolves role with strict authority precedence:
+    // 1. Firebase Auth custom claims (primary authority)
+    // 2. Verified college bootstrap admin/management emails (when claims aren't provisioned yet)
+    // 3. /users/{uid}.role fallback (immutable for non-admins)
     function userRole() {
       return hasValidClaimRole()
         ? request.auth.token.role
-        : (hasUserDoc()
-            && ('role' in get(userDocPath()).data)
-            && get(userDocPath()).data.role is string
-            ? get(userDocPath()).data.role
-            : '');
+        : (isBootstrapAdminEmail()
+            ? 'admin'
+            : (isBootstrapManagementEmail()
+                ? 'management'
+                : (hasUserDoc()
+                    && ('role' in get(userDocPath()).data)
+                    && get(userDocPath()).data.role is string
+                    && get(userDocPath()).data.role in ['student', 'parent', 'driver', 'admin', 'management']
+                    ? get(userDocPath()).data.role
+                    : '')));
     }
 
     function isAdmin() {
       return userRole() == 'admin';
     }
 
+    function isManagement() {
+      return userRole() == 'management';
+    }
+
+    function hasActiveDriverDoc(docId) {
+      let driverPath = /databases/$(database)/documents/drivers/$(docId);
+      return exists(driverPath)
+        && (!('active' in get(driverPath).data) || get(driverPath).data.active == true);
+    }
+
     function isDriver() {
-      return userRole() == 'driver';
+      return userRole() == 'driver'
+        || (isAuthenticated() && hasActiveDriverDoc(request.auth.uid))
+        || (hasVerifiedEmail()
+            && isValidEmail(request.auth.token.email)
+            && hasActiveDriverDoc(request.auth.token.email.lower()));
     }
 
     function isStudent() {
@@ -484,7 +622,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'name'])
         && data.keys().hasOnly([
           'id', 'uid', 'name', 'phone', 'email',
-          'licenseNumber', 'employeeId',
+          'licenseNumber', 'employeeId', 'staffRole',
           'busId', 'assignedBusId', 'routeId', 'assignedRouteId',
           'active', 'isDemo', 'createdAt', 'updatedAt'
         ])
@@ -495,6 +633,8 @@ service cloud.firestore {
         && (!('email' in data) || isValidEmail(data.email))
         && isOptionalString(data, 'licenseNumber', 1, 64)
         && isOptionalString(data, 'employeeId', 1, 64)
+        && (!('staffRole' in data)
+            || (data.staffRole is string && data.staffRole in ['driver', 'conductor']))
         && isOptionalNullableString(data, 'busId', 1, 64)
         && isOptionalNullableString(data, 'assignedBusId', 1, 64)
         && isOptionalNullableString(data, 'routeId', 1, 64)
@@ -682,13 +822,14 @@ service cloud.firestore {
       return data.keys().hasAll(['role'])
         && data.keys().hasOnly([
           'uid', 'role', 'email', 'displayName', 'name', 'phone',
-          'rollNumber', 'department', 'parentInviteCode',
+          'rollNumber', 'department', 'guardianName', 'guardianPhone',
+          'bloodGroup', 'address', 'seatNumber', 'parentInviteCode',
           'routeId', 'stopId', 'linkedStudentUid', 'linkedStudentId',
           'fcmTokens', 'locale', 'alertPrefs', 'notifications',
           'isDemo', 'createdAt', 'updatedAt'
         ])
         && data.role is string
-        && data.role in ['student', 'parent', 'driver', 'admin']
+        && data.role in ['student', 'parent', 'driver', 'admin', 'management']
         && (!('uid' in data) || (data.uid is string && data.uid == uid))
         && (!('email' in data) || data.email == null || isValidEmail(data.email))
         && isOptionalString(data, 'displayName', 0, 100)
@@ -696,6 +837,11 @@ service cloud.firestore {
         && isOptionalNullableString(data, 'phone', 0, 32)
         && isOptionalNullableString(data, 'rollNumber', 0, 64)
         && isOptionalNullableString(data, 'department', 0, 80)
+        && isOptionalNullableString(data, 'guardianName', 0, 120)
+        && isOptionalNullableString(data, 'guardianPhone', 0, 32)
+        && isOptionalNullableString(data, 'bloodGroup', 0, 16)
+        && isOptionalNullableString(data, 'address', 0, 250)
+        && isOptionalNullableString(data, 'seatNumber', 0, 32)
         && isOptionalNullableString(data, 'parentInviteCode', 0, 64)
         && isOptionalNullableString(data, 'routeId', 0, 64)
         && isOptionalNullableString(data, 'stopId', 0, 64)
@@ -763,6 +909,118 @@ service cloud.firestore {
         && isOptionalNullableTime(data, 'expiresAt');
     }
 
+    function isValidAllocation(data) {
+      return data.keys().hasAll([
+          'email', 'studentName', 'busId', 'routeId', 'allocatedAt', 'allocatedBy'
+        ])
+        && data.keys().hasOnly([
+          'email', 'studentName', 'busId', 'routeId', 'stopId',
+          'allocatedAt', 'allocatedBy', 'updatedAt'
+        ])
+        && isValidEmail(data.email)
+        && isNonEmptyString(data.studentName, 120)
+        && isBoundedString(data.busId, 0, 64)
+        && isNonEmptyString(data.routeId, 64)
+        && isOptionalNullableString(data, 'stopId', 0, 64)
+        && isValidTimeValue(data.allocatedAt)
+        && isNonEmptyString(data.allocatedBy, 128)
+        && isOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidBusChangeRequest(data) {
+      return data.keys().hasAll([
+          'studentEmail', 'studentName', 'requestedRouteId',
+          'travelDate', 'reason', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentEmail', 'studentName', 'fromRouteId',
+          'requestedRouteId', 'requestedBusId', 'travelDate',
+          'reason', 'status', 'createdAt',
+          'reviewedAt', 'reviewedBy', 'adminNote', 'updatedAt'
+        ])
+        && isOptionalString(data, 'id', 1, 64)
+        && isValidEmail(data.studentEmail)
+        && isNonEmptyString(data.studentName, 120)
+        && isOptionalNullableString(data, 'fromRouteId', 0, 64)
+        && isNonEmptyString(data.requestedRouteId, 64)
+        && isOptionalNullableString(data, 'requestedBusId', 0, 64)
+        && isNonEmptyString(data.travelDate, 32)
+        && isNonEmptyString(data.reason, 300)
+        && data.status is string
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidTimeValue(data.createdAt)
+        && isOptionalNullableTime(data, 'reviewedAt')
+        && isOptionalNullableString(data, 'reviewedBy', 0, 128)
+        && isOptionalNullableString(data, 'adminNote', 0, 300)
+        && isOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidGrievanceComment(comment) {
+      return comment is map
+        && comment.keys().hasAll(['id', 'authorName', 'authorRole', 'text', 'createdAt'])
+        && comment.keys().hasOnly(['id', 'authorName', 'authorRole', 'text', 'createdAt'])
+        && isNonEmptyString(comment.id, 64)
+        && isNonEmptyString(comment.authorName, 120)
+        && comment.authorRole is string
+        && comment.authorRole in ['student', 'parent', 'driver', 'admin', 'management']
+        && isNonEmptyString(comment.text, 1000)
+        && isValidTimeValue(comment.createdAt);
+    }
+
+    function isValidGrievance(data) {
+      return data.keys().hasAll([
+          'ticketNo', 'submittedByEmail', 'submittedByName', 'submittedByRole',
+          'category', 'priority', 'status', 'subject', 'description',
+          'escalated', 'resolutionNote', 'comments', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ticketNo', 'submittedByEmail', 'submittedByName', 'submittedByRole',
+          'routeId', 'busCode', 'category', 'priority', 'status',
+          'subject', 'description', 'escalated', 'resolutionNote',
+          'reviewedBy', 'comments', 'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'id', 1, 64)
+        && isNonEmptyString(data.ticketNo, 32)
+        && isValidEmail(data.submittedByEmail)
+        && isNonEmptyString(data.submittedByName, 120)
+        && data.submittedByRole is string
+        && data.submittedByRole in ['student', 'parent', 'driver', 'admin', 'management']
+        && isOptionalNullableString(data, 'routeId', 0, 64)
+        && isOptionalNullableString(data, 'busCode', 0, 32)
+        && data.category is string
+        && data.category in [
+          'delay', 'safety', 'bus_condition', 'route_stop',
+          'staff_behavior', 'allocation', 'other'
+        ]
+        && data.priority is string
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.status is string
+        && data.status in ['open', 'in_progress', 'resolved', 'closed']
+        && isNonEmptyString(data.subject, 160)
+        && isNonEmptyString(data.description, 2000)
+        && data.escalated is bool
+        && isBoundedString(data.resolutionNote, 0, 2000)
+        && isOptionalNullableString(data, 'reviewedBy', 0, 128)
+        && data.comments is list
+        && data.comments.size() <= 50
+        && (data.comments.size() == 0
+            || (isValidGrievanceComment(data.comments[0])
+                && isValidGrievanceComment(data.comments[data.comments.size() - 1])))
+        && isValidTimeValue(data.createdAt)
+        && isValidTimeValue(data.updatedAt);
+    }
+
+    function isValidSubmitterCommentAppend() {
+      let oldComments = resource.data.comments;
+      let newComments = request.resource.data.comments;
+      return oldComments is list
+        && newComments is list
+        && newComments.size() == oldComments.size() + 1
+        && (oldComments.size() == 0 || newComments[0:oldComments.size()] == oldComments)
+        && isValidGrievanceComment(newComments[newComments.size() - 1])
+        && !(newComments[newComments.size() - 1].authorRole in ['admin', 'management']);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -770,6 +1028,7 @@ service cloud.firestore {
     // 1. Buses
     match /buses/{busId} {
       allow read: if isAdmin()
+        || isManagement()
         || isStudent()
         || isDriver()
         || (isParent()
@@ -788,6 +1047,7 @@ service cloud.firestore {
     // 2. Stops
     match /stops/{stopId} {
       allow read: if isAdmin()
+        || isManagement()
         || isStudent()
         || isDriver()
         || (isParent()
@@ -804,6 +1064,7 @@ service cloud.firestore {
     // 3. Routes
     match /routes/{routeId} {
       allow read: if isAdmin()
+        || isManagement()
         || isStudent()
         || isDriver()
         || (isParent()
@@ -817,10 +1078,12 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 4. Drivers (PII-protected: admin or self only)
+    // 4. Drivers (PII-protected: admin, management, or self by uid/verified email)
     match /drivers/{driverId} {
       allow read: if isAdmin()
-        || (isDriver() && resource.data.uid == request.auth.uid);
+        || isManagement()
+        || (isAuthenticated() && resource.data.uid == request.auth.uid)
+        || (('email' in resource.data) && matchesVerifiedAuthEmail(resource.data.email));
 
       allow create: if isAdmin() && isValidDriver(request.resource.data);
       allow update: if isAdmin()
@@ -832,6 +1095,7 @@ service cloud.firestore {
     // 5. Trips
     match /trips/{tripId} {
       allow read: if isAdmin()
+        || isManagement()
         || isStudent()
         || (isDriver()
             && (resource.data.driverId == request.auth.uid
@@ -882,6 +1146,11 @@ service cloud.firestore {
             || (isOwner(uid)
                 && uidUnchanged()
                 && request.resource.data.role == 'student'
+                && (!('email' in request.resource.data)
+                    || request.resource.data.email == null
+                    || matchesAuthEmail(request.resource.data.email))
+                && (!('seatNumber' in request.resource.data)
+                    || request.resource.data.seatNumber == null)
                 && (!('linkedStudentUid' in request.resource.data)
                     || request.resource.data.linkedStudentUid == null)
                 && (!('linkedStudentId' in request.resource.data)
@@ -895,10 +1164,12 @@ service cloud.firestore {
                 && request.resource.data.role == resource.data.role
                 && areImmutableFieldsUnchanged([
                   'role', 'linkedStudentUid', 'linkedStudentId',
-                  'uid', 'email', 'createdAt', 'isDemo'
+                  'uid', 'email', 'createdAt', 'isDemo', 'seatNumber', 'parentInviteCode'
                 ])
                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                   'displayName', 'name', 'routeId', 'stopId',
+                  'phone', 'rollNumber', 'department',
+                  'guardianName', 'guardianPhone', 'bloodGroup', 'address',
                   'fcmTokens', 'locale', 'alertPrefs', 'notifications',
                   'updatedAt'
                 ])
@@ -945,6 +1216,7 @@ service cloud.firestore {
     // 9. Notices
     match /notices/{noticeId} {
       allow read: if isAdmin()
+        || isManagement()
         || isStudent()
         || isDriver()
         || (isParent()
@@ -966,7 +1238,81 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // 11. Default Deny Catch-All
+    // 11. Student Bus Allocations (admin writes; admin, management, driver, or allocated student reads)
+    match /allocations/{allocId} {
+      allow read: if isAdmin()
+        || isManagement()
+        || isDriver()
+        || (('email' in resource.data) && matchesAuthEmail(resource.data.email));
+
+      allow create: if isAdmin() && isValidAllocation(request.resource.data);
+      allow update: if isAdmin() && isValidAllocation(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 12. Bus Change Requests (PSG college students create pending; admin reviews; management reads)
+    match /busChangeRequests/{requestId} {
+      allow read: if isAdmin()
+        || isManagement()
+        || (('studentEmail' in resource.data) && matchesAuthEmail(resource.data.studentEmail));
+
+      allow create: if isValidBusChangeRequest(request.resource.data)
+        && (isAdmin()
+            || (isPsgCollegeUser()
+                && matchesAuthEmail(request.resource.data.studentEmail)
+                && request.resource.data.status == 'pending'
+                && (!('reviewedAt' in request.resource.data)
+                    || request.resource.data.reviewedAt == null)
+                && (!('reviewedBy' in request.resource.data)
+                    || request.resource.data.reviewedBy == null)
+                && (!('adminNote' in request.resource.data)
+                    || request.resource.data.adminNote == null)));
+
+      allow update: if isAdmin()
+        && isValidBusChangeRequest(request.resource.data)
+        && immutableCreatedAt();
+
+      allow delete: if isAdmin();
+    }
+
+    // 13. Grievances (PSG college users submit & append comments; admin & management oversee)
+    match /grievances/{grievanceId} {
+      allow read: if isAdmin()
+        || isManagement()
+        || (('submittedByEmail' in resource.data)
+            && matchesAuthEmail(resource.data.submittedByEmail));
+
+      allow create: if isValidGrievance(request.resource.data)
+        && (isAdmin()
+            || isManagement()
+            || (isPsgCollegeUser()
+                && matchesAuthEmail(request.resource.data.submittedByEmail)
+                && !(request.resource.data.submittedByRole in ['admin', 'management'])
+                && request.resource.data.status == 'open'
+                && request.resource.data.resolutionNote == ''
+                && (!('reviewedBy' in request.resource.data)
+                    || request.resource.data.reviewedBy == null)
+                && request.resource.data.comments.size() == 0));
+
+      allow update: if isValidGrievance(request.resource.data)
+        && immutableCreatedAt()
+        && (isAdmin()
+            || (isManagement()
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'priority', 'escalated', 'resolutionNote',
+                  'reviewedBy', 'comments', 'updatedAt'
+                ]))
+            || (('submittedByEmail' in resource.data)
+                && matchesAuthEmail(resource.data.submittedByEmail)
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'comments', 'updatedAt'
+                ])
+                && isValidSubmitterCommentAppend()));
+
+      allow delete: if isAdmin();
+    }
+
+    // 14. Default Deny Catch-All
     match /{document=**} {
       allow read, write: if false;
     }

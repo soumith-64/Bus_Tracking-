@@ -18,6 +18,7 @@ import {
   type BusChangeRequest,
   type BusRoute,
   type StudentBusAllocation,
+  type UserProfile,
 } from '@bus-track/shared';
 import { EmptyGateState, StatusBadge } from '@bus-track/ui';
 import { formatRelativeTime } from './types';
@@ -27,6 +28,7 @@ export interface StudentAllocationsSectionProps {
   buses: Bus[];
   allocations: StudentBusAllocation[];
   busChangeRequests: BusChangeRequest[];
+  registeredUsers?: UserProfile[];
   adminIdentity: string;
   onAllocateStudent: (input: Omit<StudentBusAllocation, 'allocatedAt'>) => void;
   onBulkAllocateStudents?: (
@@ -45,6 +47,7 @@ export function StudentAllocationsSection({
   buses,
   allocations,
   busChangeRequests,
+  registeredUsers = [],
   adminIdentity,
   onAllocateStudent,
   onBulkAllocateStudents,
@@ -104,6 +107,17 @@ export function StudentAllocationsSection({
     }
     return counts;
   }, [allocations]);
+
+  const unallocatedRegisteredStudents = useMemo(() => {
+    const allocatedEmails = new Set(allocations.map((a) => a.email.toLowerCase()));
+    return registeredUsers.filter(
+      (u) =>
+        u.role === 'student' &&
+        u.email &&
+        isPsgCollegeEmail(u.email) &&
+        !allocatedEmails.has(u.email.toLowerCase())
+    );
+  }, [allocations, registeredUsers]);
 
   const filteredAllocations = useMemo(() => {
     const q = allocSearch.trim().toLowerCase();
@@ -628,6 +642,55 @@ export function StudentAllocationsSection({
                 {allocMode === 'bulk' ? 'Bulk Allot Students' : 'Allot Bus'}
               </button>
             </form>
+
+            {unallocatedRegisteredStudents.length > 0 && selectedRoute && (
+              <div className="mt-5 border-t border-slate-100 pt-4">
+                <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-emerald-700">
+                  Signed-In Students Awaiting Bus ({unallocatedRegisteredStudents.length})
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  1-click assign straight to {selectedRoute.code} · {selectedRoute.name}
+                </p>
+                <div className="mt-2.5 space-y-2">
+                  {unallocatedRegisteredStudents.slice(0, 8).map((stu) => (
+                    <div
+                      key={stu.uid}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-extrabold text-slate-950">
+                          {stu.name}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {stu.email}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAllocateStudent({
+                            email: stu.email!.toLowerCase(),
+                            studentName: stu.name,
+                            busId: selectedRoute.assignedBusId ?? buses[0]?.id ?? '',
+                            routeId: selectedRoute.id,
+                            stopId:
+                              selectedStopId &&
+                              selectedRoute.stops.some((s) => s.stopId === selectedStopId)
+                                ? selectedStopId
+                                : selectedRoute.stops[0]?.stopId ?? null,
+                            allocatedBy: adminIdentity,
+                          })
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                      >
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        Assign {selectedRoute.code}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
@@ -689,15 +752,42 @@ export function StudentAllocationsSection({
                           Allocated {formatRelativeTime(alloc.allocatedAt)}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        aria-label={`Remove allocation for ${alloc.email}`}
-                        onClick={() => onRemoveAllocation(alloc.email)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-rose-600 ring-1 ring-slate-200 transition-colors hover:bg-rose-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Remove
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {routes.length > 1 && (
+                          <select
+                            aria-label={`Change route for ${alloc.email}`}
+                            value={alloc.routeId}
+                            onChange={(e) => {
+                              const nextRoute = routeById[e.target.value];
+                              if (!nextRoute) return;
+                              onAllocateStudent({
+                                email: alloc.email,
+                                studentName: alloc.studentName,
+                                busId: nextRoute.assignedBusId ?? buses[0]?.id ?? '',
+                                routeId: nextRoute.id,
+                                stopId: nextRoute.stops[0]?.stopId ?? null,
+                                allocatedBy: adminIdentity,
+                              });
+                            }}
+                            className="h-8 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 outline-none focus:border-emerald-600"
+                          >
+                            {routes.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.code} · {r.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Remove allocation for ${alloc.email}`}
+                          onClick={() => onRemoveAllocation(alloc.email)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-rose-600 ring-1 ring-slate-200 transition-colors hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

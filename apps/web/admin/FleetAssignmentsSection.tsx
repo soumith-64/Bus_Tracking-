@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bus as BusIcon,
+  Check,
   Clock,
   Plus,
   Save,
@@ -58,11 +59,13 @@ export function FleetAssignmentsSection({
   const [busCapacity, setBusCapacity] = useState('52');
   const [busError, setBusError] = useState<string | null>(null);
 
-  // Add Driver form state
+  // Add Driver / Conductor form state
   const [driverName, setDriverName] = useState('');
   const [driverEmail, setDriverEmail] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
+  const [staffRole, setStaffRole] = useState<'driver' | 'conductor'>('driver');
   const [driverError, setDriverError] = useState<string | null>(null);
+  const [justSavedRouteId, setJustSavedRouteId] = useState<string | null>(null);
 
   // Route assignments draft state
   const [drafts, setDrafts] = useState<Record<string, RouteDraft>>({});
@@ -143,7 +146,8 @@ export function FleetAssignmentsSection({
       name,
       email,
       phone,
-      licenseNumber: 'TN38',
+      staffRole,
+      licenseNumber: staffRole === 'conductor' ? 'COND' : 'TN38',
       assignedBusId: null,
       assignedRouteId: null,
       active: true,
@@ -152,6 +156,26 @@ export function FleetAssignmentsSection({
     setDriverName('');
     setDriverEmail('');
     setDriverPhone('');
+    setStaffRole('driver');
+  };
+
+  const handleInstantRouteAssign = (
+    route: BusRoute,
+    nextBusIdRaw: string,
+    nextDriverIdRaw: string
+  ) => {
+    updateDraft(route.id, {
+      busId: nextBusIdRaw,
+      driverId: nextDriverIdRaw,
+      error: null,
+    });
+    const nextBusId = nextBusIdRaw === '' ? null : nextBusIdRaw;
+    const nextDriverId = nextDriverIdRaw === '' ? null : nextDriverIdRaw;
+    onAssignBusAndDriver(route.id, nextBusId, nextDriverId);
+    setJustSavedRouteId(route.id);
+    setTimeout(() => {
+      setJustSavedRouteId((prev) => (prev === route.id ? null : prev));
+    }, 2000);
   };
 
   const updateDraft = (routeId: string, patch: Partial<RouteDraft>) => {
@@ -325,10 +349,21 @@ export function FleetAssignmentsSection({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {buses.map((bus) => (
+                    {buses.map((bus) => {
+                      const assignedRoute = routes.find((r) => r.assignedBusId === bus.id);
+                      return (
                       <tr key={bus.id}>
-                        <td className="py-3 pr-3 font-extrabold text-slate-950">
-                          {bus.code}
+                        <td className="py-3 pr-3">
+                          <p className="font-extrabold text-slate-950">{bus.code}</p>
+                          <span
+                            className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              assignedRoute
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {assignedRoute ? `On ${assignedRoute.code}` : 'Available'}
+                          </span>
                         </td>
                         <td className="py-3 pr-3 text-xs font-semibold text-slate-500 tabular-eta">
                           {bus.registrationNumber}
@@ -347,7 +382,8 @@ export function FleetAssignmentsSection({
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -363,7 +399,7 @@ export function FleetAssignmentsSection({
                 <UserCheck className="h-5 w-5" aria-hidden="true" />
               </span>
               <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
-                Drivers ({drivers.length})
+                Drivers &amp; Conductors ({drivers.length})
               </h2>
             </div>
 
@@ -372,7 +408,7 @@ export function FleetAssignmentsSection({
               className="mb-5 space-y-3 rounded-[22px] border border-slate-200/80 bg-[#f5f8f7] p-4"
               noValidate
             >
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label
                     htmlFor="add-driver-name"
@@ -386,10 +422,29 @@ export function FleetAssignmentsSection({
                     type="text"
                     value={driverName}
                     onChange={(e) => setDriverName(e.target.value)}
-                    placeholder="Driver name"
+                    placeholder="Crew full name"
                     className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600"
                     required
                   />
+                </div>
+                <div>
+                  <label
+                    htmlFor="add-driver-role"
+                    className="block text-xs font-bold text-slate-700"
+                  >
+                    Role
+                  </label>
+                  <select
+                    id="add-driver-role"
+                    value={staffRole}
+                    onChange={(e) =>
+                      setStaffRole(e.target.value as 'driver' | 'conductor')
+                    }
+                    className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600"
+                  >
+                    <option value="driver">Driver</option>
+                    <option value="conductor">Conductor</option>
+                  </select>
                 </div>
                 <div>
                   <label
@@ -444,7 +499,7 @@ export function FleetAssignmentsSection({
                 className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white transition-colors hover:bg-emerald-700"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                Add Driver
+                Add {staffRole === 'conductor' ? 'Conductor' : 'Driver'}
               </button>
             </form>
 
@@ -470,12 +525,24 @@ export function FleetAssignmentsSection({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {drivers.map((driver) => (
+                    {drivers.map((driver) => {
+                      const assignedRoute = routes.find((r) => r.assignedDriverId === driver.id);
+                      return (
                       <tr key={driver.id}>
                         <td className="py-3 pr-3">
-                          <p className="font-extrabold text-slate-950">
-                            {driver.name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-extrabold text-slate-950">
+                              {driver.name}
+                            </p>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+                              {driver.staffRole === 'conductor' ? 'Conductor' : 'Driver'}
+                            </span>
+                            {assignedRoute && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                {assignedRoute.code}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-500">{driver.email}</p>
                         </td>
                         <td className="py-3 pr-3 text-xs font-semibold text-slate-800 tabular-eta">
@@ -492,7 +559,8 @@ export function FleetAssignmentsSection({
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -504,10 +572,15 @@ export function FleetAssignmentsSection({
       {/* Route Assignments & Departure Timetables */}
       <section aria-label="Route bus, driver, and timetable assignments">
         <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="mb-5">
-            <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
-              Assign Bus &amp; Driver to Routes
-            </h2>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                Quick Route Assignment (Auto-Saves Instantly)
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Pick a bus or driver/conductor on any route and it saves to Firebase immediately
+              </p>
+            </div>
           </div>
 
           {routes.length === 0 ? (
@@ -539,11 +612,19 @@ export function FleetAssignmentsSection({
                           {route.stops.length} stops · {route.totalDistanceKm.toFixed(1)} km
                         </p>
                       </div>
-                      <StatusBadge
-                        status={route.active ? 'on_time' : 'idle'}
-                        label={route.active ? 'Active' : 'Inactive'}
-                        size="sm"
-                      />
+                      <div className="flex items-center gap-2">
+                        {justSavedRouteId === route.id && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            Saved
+                          </span>
+                        )}
+                        <StatusBadge
+                          status={route.active ? 'on_time' : 'idle'}
+                          label={route.active ? 'Active' : 'Inactive'}
+                          size="sm"
+                        />
+                      </div>
                     </div>
 
                     <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
@@ -558,7 +639,7 @@ export function FleetAssignmentsSection({
                           id={`assign-bus-${route.id}`}
                           value={draft.busId}
                           onChange={(e) =>
-                            updateDraft(route.id, { busId: e.target.value })
+                            handleInstantRouteAssign(route, e.target.value, draft.driverId)
                           }
                           className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600"
                         >
@@ -576,20 +657,20 @@ export function FleetAssignmentsSection({
                           htmlFor={`assign-driver-${route.id}`}
                           className="block text-xs font-bold text-slate-700"
                         >
-                          Assigned driver
+                          Assigned driver / conductor
                         </label>
                         <select
                           id={`assign-driver-${route.id}`}
                           value={draft.driverId}
                           onChange={(e) =>
-                            updateDraft(route.id, { driverId: e.target.value })
+                            handleInstantRouteAssign(route, draft.busId, e.target.value)
                           }
                           className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600"
                         >
                           <option value="">Unassigned</option>
                           {drivers.map((driver) => (
                             <option key={driver.id} value={driver.id}>
-                              {driver.name}
+                              {driver.name} ({driver.staffRole === 'conductor' ? 'Conductor' : 'Driver'})
                             </option>
                           ))}
                         </select>

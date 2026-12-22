@@ -85,6 +85,7 @@ export interface PushLocationInput {
 export interface DemoStore {
   getState(): DemoStoreState;
   subscribe(listener: DemoStoreListener): () => void;
+  hydrateFromRemote(partial: Partial<DemoStoreState>): void;
   resetDemoData(): DemoStoreState;
   startTrip(routeId: string, driverId: string): Trip | null;
   pauseTrip(tripId: string): Trip | null;
@@ -387,6 +388,15 @@ export function createDemoStore(
       return () => {
         listeners.delete(listener);
       };
+    },
+
+    hydrateFromRemote(partial: Partial<DemoStoreState>): void {
+      state = {
+        ...state,
+        ...partial,
+        updatedAt: Date.now(),
+      };
+      emitLocal();
     },
 
     resetDemoData(): DemoStoreState {

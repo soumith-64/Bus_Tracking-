@@ -80,6 +80,7 @@ export function AdminPortal() {
     state,
     store,
     ready,
+    firebaseConnected,
     currentUser,
     session,
     userLocation,
@@ -397,6 +398,13 @@ export function AdminPortal() {
               ))}
             </nav>
 
+            {firebaseConnected && (
+              <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-[#6c1d45]/10 px-3 py-1.5 text-xs font-bold text-[#6c1d45] sm:inline-flex">
+                <span className="h-2 w-2 rounded-full bg-[#6c1d45]" aria-hidden="true" />
+                Firebase Sync
+              </span>
+            )}
+
             <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
               <span className="live-dot h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
               {activeTripsCount} live
@@ -547,6 +555,7 @@ export function AdminPortal() {
                 buses={state.buses}
                 allocations={state.allocations}
                 busChangeRequests={state.busChangeRequests}
+                registeredUsers={state.users}
                 adminIdentity={adminIdentity}
                 onAllocateStudent={handleAllocateStudent}
                 onBulkAllocateStudents={handleBulkAllocateStudents}

@@ -1,9 +1,22 @@
 'use client';
 
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
-import { getAuth, connectAuthEmulator, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  connectAuthEmulator,
+  getAuth,
+  GoogleAuthProvider,
+  isSignInWithEmailLink,
+  sendSignInLinkToEmail,
+  setPersistence,
+  signInWithEmailLink,
+  type Auth,
+  type UserCredential,
+} from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator, type Firestore } from 'firebase/firestore';
 import { getMessaging, getToken, isSupported, type Messaging } from 'firebase/messaging';
+import { isPsgCollegeEmail } from '@bus-track/shared';
 
 export interface FirebaseBundle {
   app: FirebaseApp;
@@ -11,6 +24,9 @@ export interface FirebaseBundle {
   db: Firestore;
   googleProvider: GoogleAuthProvider;
 }
+
+export const EMAIL_LINK_STORAGE_KEY = 'psgitech-email-for-signin-v1';
+export const EMAIL_LINK_REMEMBER_KEY = 'psgitech-remember-for-signin-v1';
 
 let cachedBundle: FirebaseBundle | null = null;
 let cachedMessaging: Messaging | null = null;
@@ -26,8 +42,12 @@ export function isFirebaseConfigured(): boolean {
   );
 }
 
+/**
+ * Automatically uses live Firebase whenever real NEXT_PUBLIC_FIREBASE_* keys are configured,
+ * unless NEXT_PUBLIC_DEMO_MODE is explicitly forced to "true".
+ */
 export function isDemoModeEnabled(): boolean {
-  if (process.env.NEXT_PUBLIC_DEMO_MODE === 'false' && isFirebaseConfigured()) {
+  if (isFirebaseConfigured() && process.env.NEXT_PUBLIC_DEMO_MODE !== 'true') {
     return false;
   }
   return true;
@@ -51,11 +71,16 @@ export function getFirebaseClient(): FirebaseBundle | null {
   const auth = getAuth(app);
   const db = getFirestore(app);
   const googleProvider = new GoogleAuthProvider();
+  // Restrict Google Workspace account picker to @psgitech.ac.in
+  googleProvider.setCustomParameters({
+    hd: 'psgitech.ac.in',
+    prompt: 'select_account',
+  });
 
   if (process.env.NEXT_PUBLIC_USE_EMULATORS === 'true') {
     try {
       connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-      connectFirestoreEmulator(db, '127.0.0.1', 8080);
+      connectFirestoreEmulator(db, 'http://127.0.0.1:8080'.replace('http://', '').split(':')[0]!, 8080);
     } catch {
       // Emulators already connected during HMR
     }
@@ -63,6 +88,92 @@ export function getFirebaseClient(): FirebaseBundle | null {
 
   cachedBundle = { app, auth, db, googleProvider };
   return cachedBundle;
+}
+
+export async function sendCollegeSignInLink(
+  rawEmail: string,
+  rememberMe: boolean
+): Promise<void> {
+  const email = rawEmail.trim().toLowerCase();
+  if (!isPsgCollegeEmail(email)) {
+    throw new Error('Only @psgitech.ac.in college email addresses are allowed.');
+  }
+  const bundle = getFirebaseClient();
+  if (!bundle) {
+    throw new Error('Firebase Auth is not configured.');
+  }
+
+  await setPersistence(
+    bundle.auth,
+    rememberMe ? browserLocalPersistence : browserSessionPersistence
+  );
+
+  const origin =
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+
+  const actionCodeSettings = {
+    url: `${origin}/?finishSignIn=1`,
+    handleCodeInApp: true,
+  };
+
+  await sendSignInLinkToEmail(bundle.auth, email, actionCodeSettings);
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(EMAIL_LINK_STORAGE_KEY, email);
+    window.localStorage.setItem(EMAIL_LINK_REMEMBER_KEY, rememberMe ? '1' : '0');
+  }
+}
+
+export function isReturningEmailLink(): boolean {
+  if (typeof window === 'undefined') return false;
+  const bundle = getFirebaseClient();
+  if (!bundle) return false;
+  try {
+    return isSignInWithEmailLink(bundle.auth, window.location.href);
+  } catch {
+    return false;
+  }
+}
+
+export async function completeCollegeEmailLinkSignIn(
+  emailOverride?: string
+): Promise<UserCredential> {
+  const bundle = getFirebaseClient();
+  if (!bundle) {
+    throw new Error('Firebase Auth is not configured.');
+  }
+  const storedEmail =
+    typeof window !== 'undefined'
+      ? window.localStorage.getItem(EMAIL_LINK_STORAGE_KEY)
+      : null;
+  const rememberFlag =
+    typeof window !== 'undefined'
+      ? window.localStorage.getItem(EMAIL_LINK_REMEMBER_KEY) !== '0'
+      : true;
+
+  const email = (emailOverride ?? storedEmail ?? '').trim().toLowerCase();
+  if (!isPsgCollegeEmail(email)) {
+    throw new Error('Please enter your @psgitech.ac.in email to verify this sign-in link.');
+  }
+
+  await setPersistence(
+    bundle.auth,
+    rememberFlag ? browserLocalPersistence : browserSessionPersistence
+  );
+
+  const cred = await signInWithEmailLink(bundle.auth, email, window.location.href);
+
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(EMAIL_LINK_STORAGE_KEY);
+    window.localStorage.removeItem(EMAIL_LINK_REMEMBER_KEY);
+    // Strip Firebase oobCode params from the address bar cleanly
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.search = '';
+    window.history.replaceState({}, document.title, cleanUrl.pathname);
+  }
+
+  return cred;
 }
 
 export async function getFcmWebToken(): Promise<string | null> {
