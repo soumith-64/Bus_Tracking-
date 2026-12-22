@@ -611,11 +611,14 @@ export function createDemoStore(
       const updated: Trip = {
         ...existing,
         status: nextStatus,
+        endedAt: calc.reachedCollege ? nowTs : existing.endedAt,
         updatedAt: nowTs,
         currentLocation: nextFix,
         lastPassedStopIndex: calc.lastPassedStopIndex,
         nextStopIndex: calc.nextStopIndex,
         stopEtas: calc.stopEtas,
+        // Main Privacy Rule: automatically disable GPS sharing the moment the final stop is reached
+        sharingLocation: calc.reachedCollege ? false : existing.sharingLocation,
         reachedCollege: calc.reachedCollege,
         offRoute: calc.snap.offRoute,
       };
@@ -624,6 +627,8 @@ export function createDemoStore(
       const busCode =
         state.buses.find((b) => b.id === existing.busId)?.code ??
         existing.busId.toUpperCase();
+      const finalStopName =
+        route.stops[route.stops.length - 1]?.name ?? 'PSG iTech Campus';
 
       if (!existing.reachedCollege && calc.reachedCollege) {
         newNotifs.push({
@@ -631,8 +636,8 @@ export function createDemoStore(
           type: 'reached_college',
           tripId: existing.id,
           routeId: existing.routeId,
-          title: `${busCode} reached Anna Engineering College`,
-          body: `${route.name} has arrived at Anna Engineering College Main Gate.`,
+          title: `${busCode} reached ${finalStopName}`,
+          body: `${route.name} arrived at ${finalStopName}. Live GPS sharing disabled automatically.`,
           sentAt: nowTs,
           read: false,
         });

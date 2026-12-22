@@ -6,6 +6,7 @@ import {
   Check,
   Clock,
   Plus,
+  QrCode,
   Save,
   Trash2,
   UserCheck,
@@ -18,6 +19,7 @@ import {
   type DriverProfile,
 } from '@bus-track/shared';
 import { EmptyGateState, StatusBadge } from '@bus-track/ui';
+import { BusQrModal } from '@/components/BusQrModal';
 
 export interface FleetAssignmentsSectionProps {
   routes: BusRoute[];
@@ -66,6 +68,11 @@ export function FleetAssignmentsSection({
   const [staffRole, setStaffRole] = useState<'driver' | 'conductor'>('driver');
   const [driverError, setDriverError] = useState<string | null>(null);
   const [justSavedRouteId, setJustSavedRouteId] = useState<string | null>(null);
+  const [qrBusTarget, setQrBusTarget] = useState<{
+    code: string;
+    registrationNumber: string;
+    routeLabel?: string;
+  } | null>(null);
 
   // Route assignments draft state
   const [drafts, setDrafts] = useState<Record<string, RouteDraft>>({});
@@ -372,14 +379,31 @@ export function FleetAssignmentsSection({
                           {bus.capacity}
                         </td>
                         <td className="py-3 text-right">
-                          <button
-                            type="button"
-                            aria-label={`Delete bus ${bus.code}`}
-                            onClick={() => onDeleteBus(bus.id, bus.code)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              aria-label={`View static QR for bus ${bus.code}`}
+                              onClick={() =>
+                                setQrBusTarget({
+                                  code: bus.code,
+                                  registrationNumber: bus.registrationNumber,
+                                  routeLabel: assignedRoute?.name,
+                                })
+                              }
+                              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#6c1d45]/25 bg-[#6c1d45]/5 px-2.5 text-xs font-bold text-[#6c1d45] transition-colors hover:bg-[#6c1d45] hover:text-white"
+                            >
+                              <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>QR</span>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Delete bus ${bus.code}`}
+                              onClick={() => onDeleteBus(bus.id, bus.code)}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                       );
@@ -506,7 +530,7 @@ export function FleetAssignmentsSection({
             {drivers.length === 0 ? (
               <EmptyGateState
                 title="No drivers added"
-                description="Add a driver with their @psgitech.ac.in email above."
+                description="Add a driver or conductor using the form above."
               />
             ) : (
               <div className="overflow-x-auto">
@@ -514,10 +538,10 @@ export function FleetAssignmentsSection({
                   <thead>
                     <tr className="border-b border-slate-200 text-xs uppercase tracking-[0.12em] text-slate-400">
                       <th scope="col" className="pb-3 pr-3 font-bold">
-                        Driver
+                        Name
                       </th>
                       <th scope="col" className="pb-3 pr-3 font-bold">
-                        Phone
+                        Role &amp; Route
                       </th>
                       <th scope="col" className="pb-3 text-right font-bold">
                         Action
@@ -530,30 +554,32 @@ export function FleetAssignmentsSection({
                       return (
                       <tr key={driver.id}>
                         <td className="py-3 pr-3">
+                          <p className="font-extrabold text-slate-950">
+                            {driver.name}
+                          </p>
+                        </td>
+                        <td className="py-3 pr-3">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="font-extrabold text-slate-950">
-                              {driver.name}
-                            </p>
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold uppercase text-slate-700">
                               {driver.staffRole === 'conductor' ? 'Conductor' : 'Driver'}
                             </span>
-                            {assignedRoute && (
-                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            {assignedRoute ? (
+                              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
                                 {assignedRoute.code}
+                              </span>
+                            ) : (
+                              <span className="text-xs font-medium text-slate-400">
+                                Unassigned
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-slate-500">{driver.email}</p>
-                        </td>
-                        <td className="py-3 pr-3 text-xs font-semibold text-slate-800 tabular-eta">
-                          {driver.phone}
                         </td>
                         <td className="py-3 text-right">
                           <button
                             type="button"
                             aria-label={`Delete driver ${driver.name}`}
                             onClick={() => onDeleteDriver(driver.id, driver.name)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -731,6 +757,13 @@ export function FleetAssignmentsSection({
           )}
         </div>
       </section>
+      <BusQrModal
+        open={Boolean(qrBusTarget)}
+        busCode={qrBusTarget?.code ?? ''}
+        registrationNumber={qrBusTarget?.registrationNumber}
+        routeLabel={qrBusTarget?.routeLabel}
+        onClose={() => setQrBusTarget(null)}
+      />
     </div>
   );
 }

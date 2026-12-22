@@ -504,8 +504,11 @@ export function filterStateForViewer(
   return {
     ...state,
     // Keep routes & buses so student can view allotted bus and submit bus change requests
+    // Privacy rule: NEVER expose driver email or phone number to students — only their name
     drivers: myDriverId
-      ? state.drivers.filter((d) => d.id === myDriverId)
+      ? state.drivers
+          .filter((d) => d.id === myDriverId)
+          .map((d) => ({ ...d, email: '', phone: '' }))
       : [],
     trips: myAlloc
       ? state.trips.filter((t) => t.routeId === myAlloc.routeId)

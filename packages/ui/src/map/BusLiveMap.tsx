@@ -147,8 +147,8 @@ function buildUserLocationEl(): HTMLDivElement {
   el.style.display = 'grid';
   el.style.placeItems = 'center';
   el.innerHTML = `
-    <span style="position:absolute;inset:-8px;border-radius:9999px;background:rgba(37,99,235,0.22);"></span>
-    <span style="width:16px;height:16px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 3px 10px rgba(37,99,235,0.5);"></span>
+    <span style="position:absolute;inset:-8px;border-radius:9999px;background:rgba(5,150,105,0.22);"></span>
+    <span style="width:16px;height:16px;border-radius:9999px;background:#059669;border:3px solid #ffffff;box-shadow:0 3px 10px rgba(5,150,105,0.45);"></span>
   `;
   return el;
 }
@@ -198,6 +198,7 @@ export function BusLiveMap({
 
   const [isReady, setIsReady] = useState(false);
   const [styleLoaded, setStyleLoaded] = useState(false);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
   const [snappedRoadPath, setSnappedRoadPath] = useState<LatLngPoint[] | null>(null);
 
   onStopClickRef.current = onStopClick;
@@ -309,13 +310,22 @@ export function BusLiveMap({
       }
       if (disposed || !containerRef.current) return;
 
-      const map = new maplibregl.Map({
-        container: containerRef.current,
-        style: resolvedStyle,
-        center: [initialCenter.lng, initialCenter.lat],
-        zoom,
-        attributionControl: false,
-      });
+      let map: MapLibreNS.Map;
+      try {
+        map = new maplibregl.Map({
+          container: containerRef.current,
+          style: resolvedStyle,
+          center: [initialCenter.lng, initialCenter.lat],
+          zoom,
+          attributionControl: false,
+        });
+      } catch {
+        // WebGL unavailable or map failed to initialize — keep showing the BusRoadLoader cleanly
+        if (!disposed) {
+          setMapUnavailable(true);
+        }
+        return;
+      }
 
       map.on('error', () => {
         // Prevent uncaught MapLibre tile/network errors when offline
@@ -326,6 +336,7 @@ export function BusLiveMap({
       map.on('load', () => {
         if (disposed) return;
         ensureRouteLayers(map, routeColor);
+        setMapUnavailable(false);
         setStyleLoaded(true);
       });
 
@@ -797,23 +808,34 @@ export function BusLiveMap({
     >
       <div ref={containerRef} className="h-full w-full" />
 
-      {!isReady && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#eef3f1]">
-          <BusRoadLoader size="md" label="Loading live vector map..." />
+      {(!isReady || !styleLoaded || mapUnavailable) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 z-20 flex items-center justify-center bg-[#eef3f1]"
+        >
+          <BusRoadLoader
+            size="md"
+            label={
+              mapUnavailable
+                ? 'Loading map — reconnecting to live map...'
+                : 'Loading live bus map...'
+            }
+          />
         </div>
       )}
 
-      {editable && isReady && (
+      {editable && isReady && styleLoaded && !mapUnavailable && (
         <div className="pointer-events-none absolute left-4 top-4 z-20 inline-flex items-center gap-1.5 rounded-full bg-[#6c1d45] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
           <MapPin className="h-3.5 w-3.5 text-[#f2c966]" aria-hidden="true" />
           <span>Click map to place stop pin</span>
         </div>
       )}
 
-      {isReady && (
+      {isReady && styleLoaded && !mapUnavailable && (
         <div
           className={clsx(
-            'absolute right-4 z-20 flex flex-col gap-1.5',
+            'absolute right-3 z-20 flex flex-col gap-2 sm:right-4',
             controlsPosition === 'top-right' ? 'top-20' : 'bottom-16 md:bottom-20',
           )}
         >
@@ -840,7 +862,7 @@ export function BusLiveMap({
             onClick={handleLocateMe}
             aria-label="Center on my current location"
             title="My current location"
-            className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-[#2563eb] shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
+            className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-emerald-700 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
           >
             <Crosshair className="h-4 w-4" aria-hidden="true" />
           </button>

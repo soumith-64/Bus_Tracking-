@@ -22,10 +22,13 @@ import {
   Navigation,
   Pause,
   Play,
+  QrCode,
   Radio,
   RefreshCw,
+  ScanLine,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Square,
   Sun,
   Wifi,
@@ -61,6 +64,9 @@ import {
   type BusStatus,
 } from '@bus-track/ui';
 import { useBusData } from '@/lib/busDataContext';
+import { BusQrModal } from '@/components/BusQrModal';
+import { BusQrScannerModal } from './BusQrScannerModal';
+import { parseAndVerifyBusQr } from '@/lib/busQr';
 import {
   DRIVER_GPS_THROTTLE_MS,
   getOfflineGpsQueue,
@@ -211,9 +217,13 @@ export function DriverPortal() {
     'Route GPS simulator ready'
   );
   const [lastGpsAccuracyM, setLastGpsAccuracyM] = useState<number | null>(null);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [busQrModalOpen, setBusQrModalOpen] = useState(false);
   const [roadPolylineByKey, setRoadPolylineByKey] = useState<
     Record<string, GeoPoint[]>
   >({});
+  const handledUrlQrRef = useRef(false);
+  const prevReachedFinalRef = useRef<boolean>(false);
 
   const offlineQueue = useMemo(() => getOfflineGpsQueue(), []);
   const [queueSnapshot, setQueueSnapshot] = useState<OfflineQueueSnapshot>(() =>
@@ -718,19 +728,25 @@ export function DriverPortal() {
       MANUAL_ADVANCE_STEP_METERS
     );
     if (updated?.reachedCollege) {
+      stopTrackingLoops();
+      const finalStopName =
+        assignedRoute?.stops[assignedRoute.stops.length - 1]?.name ??
+        'Final Stop';
       pushToast({
-        title: 'Reached Anna Engineering College',
-        body: 'Students and parents received campus arrival confirmation.',
+        title: `Reached ${finalStopName} — GPS Auto-Stopped`,
+        body: 'Live GPS location access was disabled automatically upon reaching the final stop.',
         severity: 'info',
       });
     }
   }, [
     activeTrip,
+    assignedRoute,
     buildSyntheticStepFix,
     isEffectivelyOffline,
     isGpsSharingLive,
     offlineQueue,
     pushToast,
+    stopTrackingLoops,
     store,
   ]);
 
@@ -837,6 +853,147 @@ export function DriverPortal() {
       });
     }
   }, [assignedRoute, pushToast, store]);
+
+  /**
+   * Handles a verified static in-bus QR scan (via in-app camera scanner OR native phone camera URL):
+   * - If GPS sharing is OFF -> starts trip & shares live GPS securely to this website only
+   * - If GPS sharing is ON  -> immediately ends trip & disables GPS access
+   */
+  const handleVerifiedBusQrToggle = useCallback(
+    (scannedBusCode: string) => {
+      setQrScannerOpen(false);
+      const codeUpper = scannedBusCode.trim().toUpperCase();
+      const latestState = store.getState();
+
+      const matchedBus = latestState.buses.find(
+        (b) => b.code.trim().toUpperCase() === codeUpper
+      );
+      const matchedRoute =
+        (matchedBus
+          ? latestState.routes.find(
+              (r) =>
+                r.assignedBusId === matchedBus.id ||
+                r.id === matchedBus.assignedRouteId
+            )
+          : null) ??
+        latestState.routes.find(
+          (r) => r.code.trim().toUpperCase() === codeUpper
+        ) ??
+        assignedRoute;
+
+      if (!matchedRoute) {
+        pushToast({
+          title: `Bus ${codeUpper} not found`,
+          body: 'Ask Transport Admin to assign a route to this bus first.',
+          severity: 'alert',
+        });
+        return;
+      }
+
+      const matchedDriver =
+        latestState.drivers.find(
+          (d) =>
+            d.id === matchedRoute.assignedDriverId ||
+            (matchedBus && d.assignedBusId === matchedBus.id)
+        ) ?? selectedDriver;
+
+      if (matchedDriver && matchedDriver.id !== selectedDriverId) {
+        setSelectedDriverId(matchedDriver.id);
+      }
+
+      const existingTrip = latestState.trips.find(
+        (t) => t.routeId === matchedRoute.id
+      );
+      const currentlySharing = Boolean(
+        existingTrip &&
+          existingTrip.sharingLocation &&
+          (existingTrip.status === 'active' || existingTrip.status === 'delayed')
+      );
+
+      if (currentlySharing && existingTrip) {
+        stopTrackingLoops();
+        stationaryTrackerRef.current.reset();
+        setStationaryPaused(false);
+        setStationaryDurationSec(0);
+        offlineSimDistanceKmRef.current = null;
+        setDelayPanelOpen(false);
+        store.endTrip(existingTrip.id);
+        pushToast({
+          title: `Bus ${codeUpper} QR Scanned — GPS Disabled`,
+          body: 'Live location sharing stopped immediately. Your phone is no longer tracked.',
+          severity: 'info',
+        });
+        return;
+      }
+
+      stationaryTrackerRef.current.reset();
+      setStationaryPaused(false);
+      setStationaryDurationSec(0);
+      offlineSimDistanceKmRef.current = null;
+      const driverId = matchedDriver?.id ?? 'driver-qr';
+      const started = store.startTrip(matchedRoute.id, driverId);
+      if (started) {
+        pushToast({
+          title: `Bus ${codeUpper} QR Verified — Live GPS Active`,
+          body: `Sharing live location securely to PSGiTech Web only. Scan again to disable; auto-stops at final stop.`,
+          severity: 'info',
+        });
+      }
+    },
+    [
+      assignedRoute,
+      pushToast,
+      selectedDriver,
+      selectedDriverId,
+      stopTrackingLoops,
+      store,
+    ]
+  );
+
+  // Auto-stop device GPS watch immediately whenever the bus reaches the final stop
+  useEffect(() => {
+    const reachedFinal = Boolean(activeTrip?.reachedCollege);
+    if (reachedFinal && !prevReachedFinalRef.current) {
+      stopTrackingLoops();
+      stationaryTrackerRef.current.reset();
+      setStationaryPaused(false);
+      setStationaryDurationSec(0);
+      const finalStopName =
+        assignedRoute?.stops[assignedRoute.stops.length - 1]?.name ??
+        'Final Stop';
+      pushToast({
+        title: `Final stop reached (${finalStopName})`,
+        body: 'GPS location access has been disabled automatically.',
+        severity: 'info',
+      });
+    }
+    prevReachedFinalRef.current = reachedFinal;
+  }, [activeTrip?.reachedCollege, assignedRoute, pushToast, stopTrackingLoops]);
+
+  // Support scanning the static in-bus QR directly with phone camera (/driver?qrBus=R1&sig=...)
+  useEffect(() => {
+    if (!ready || handledUrlQrRef.current || typeof window === 'undefined') return;
+    if (state.routes.length === 0) return;
+
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('qrBus') || !params.has('sig')) return;
+
+    handledUrlQrRef.current = true;
+    const verification = parseAndVerifyBusQr(window.location.href);
+    // Clean URL params so refreshing doesn't toggle GPS twice
+    window.history.replaceState({}, '', window.location.pathname);
+
+    if (!verification.valid) {
+      pushToast({
+        title: 'Invalid Bus QR',
+        body: verification.reason,
+        severity: 'alert',
+      });
+      return;
+    }
+
+    handleVerifiedBusQrToggle(verification.busCode);
+  }, [ready, state.routes.length, handleVerifiedBusQrToggle, pushToast]);
 
   if (!ready) {
     return (
@@ -1030,9 +1187,9 @@ export function DriverPortal() {
                         ? 'Trip is paused. Location broadcast is halted until you tap Resume Trip.'
                         : activeTrip?.status === 'ended'
                           ? 'Trip ended. GPS watch cleared and bus marked parked.'
-                          : activeTrip?.status === 'arrived'
-                            ? 'Bus reached Anna Engineering College. Tap End Trip below to close shift.'
-                            : 'Tap Start Trip once parked at the origin stop to begin live sharing.'}
+                        : activeTrip?.status === 'arrived'
+                          ? `Bus reached ${assignedRoute?.stops[assignedRoute.stops.length - 1]?.name ?? 'final stop'}. GPS location access stopped automatically.`
+                          : 'GPS is NOT accessed before starting at the initial stop. Scan the static in-bus QR once inside the bus to start sharing.'}
                   </p>
                 </div>
               </div>
@@ -1117,6 +1274,71 @@ export function DriverPortal() {
               </button>
             </div>
           )}
+
+          {/* Static In-Bus QR Scanner Card (Main Privacy & Location Sharing Control) */}
+          <section
+            aria-label="In-bus static QR scanner for secure GPS sharing"
+            className="rounded-[28px] border border-[#6c1d45]/20 bg-white p-5 shadow-sm sm:p-6"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#6c1d45] text-[#f2c966] shadow-md shadow-[#6c1d45]/20">
+                  <QrCode className="h-6 w-6" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#6c1d45]">
+                    In-Bus Verification · Web-Only GPS
+                  </p>
+                  <h2 className="mt-0.5 text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                    Scan Bus QR to {isGpsSharingLive ? 'Disable' : 'Share'} Live GPS
+                  </h2>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    Scan the static QR sticker inside{' '}
+                    <strong>{assignedBus?.code ?? 'your bus'}</strong> to share location securely to this website only. Scan again anytime to stop immediately. GPS automatically disables at the final stop and never runs before the first stop.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                data-testid="driver-open-qr-scanner"
+                onClick={() => setQrScannerOpen(true)}
+                className={
+                  isGpsSharingLive
+                    ? 'flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-rose-600 px-5 text-sm font-extrabold text-white shadow-lg shadow-rose-700/20 transition-colors hover:bg-rose-700'
+                    : 'flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#6c1d45] px-5 text-sm font-extrabold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]'
+                }
+              >
+                <ScanLine className="h-5 w-5 text-[#f2c966]" aria-hidden="true" />
+                <span>
+                  {isGpsSharingLive
+                    ? 'Scan Bus QR Again — Stop GPS'
+                    : 'Scan In-Bus QR — Start GPS'}
+                </span>
+              </button>
+
+              {assignedBus && (
+                <button
+                  type="button"
+                  onClick={() => setBusQrModalOpen(true)}
+                  className="flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl border border-slate-200 bg-[#f5f8f7] px-5 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-100"
+                >
+                  <QrCode className="h-4 w-4 text-[#6c1d45]" aria-hidden="true" />
+                  <span>View Bus {assignedBus.code} Static QR</span>
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3.5 flex items-center gap-2 rounded-2xl bg-emerald-50 px-3.5 py-2.5 text-[11px] font-semibold text-emerald-900">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+              <span>
+                Zero tracking before initial stop · Auto-disables at{' '}
+                {assignedRoute?.stops[assignedRoute.stops.length - 1]?.name ?? 'final stop'}
+              </span>
+            </div>
+          </section>
 
           {/* Assigned Shift & Route Selector Card */}
           <section className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
@@ -1546,7 +1768,8 @@ export function DriverPortal() {
                   </p>
                   <p className="mt-1.5 text-base font-extrabold text-slate-950">
                     {activeTrip?.reachedCollege
-                      ? 'Anna Engineering College'
+                      ? assignedRoute?.stops[assignedRoute.stops.length - 1]?.name ??
+                        'PSG iTech Campus'
                       : nextStopEta?.stopName ?? 'Origin Stop'}
                   </p>
                   <p className="mt-0.5 text-xs font-semibold tabular-eta text-emerald-700">
@@ -1822,6 +2045,22 @@ export function DriverPortal() {
         </PageTransition>
         )}
       </main>
+
+      <BusQrScannerModal
+        open={qrScannerOpen}
+        assignedBusCode={assignedBus?.code ?? assignedRoute?.code ?? null}
+        isCurrentlySharing={isGpsSharingLive}
+        onVerifiedScan={handleVerifiedBusQrToggle}
+        onClose={() => setQrScannerOpen(false)}
+      />
+
+      <BusQrModal
+        open={busQrModalOpen}
+        busCode={assignedBus?.code ?? assignedRoute?.code ?? 'R1'}
+        registrationNumber={assignedBus?.registrationNumber}
+        routeLabel={assignedRoute?.name}
+        onClose={() => setBusQrModalOpen(false)}
+      />
 
       <AppFooter
         collegeName={COLLEGE_NAME}

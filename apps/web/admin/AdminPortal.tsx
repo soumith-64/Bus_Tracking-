@@ -250,7 +250,7 @@ export function AdminPortal() {
     store.upsertDriver(driver);
     pushToast({
       title: 'Driver saved',
-      body: `${driver.name} (${driver.email}) saved.`,
+      body: `${driver.name} saved.`,
       severity: 'info',
     });
   };
@@ -653,12 +653,12 @@ export function AdminPortal() {
         transportContact={`${TRANSPORT_EMAIL} · ${TRANSPORT_PHONE}`}
       />
 
-      {/* Mobile Sticky Bottom Tab Bar */}
+      {/* Mobile Sticky Bottom Tab Bar (Horizontally Comfortable Touch Targets) */}
       <nav
         aria-label="Mobile admin navigation"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 py-2 backdrop-blur-xl md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2.5 py-2 pb-[calc(8px+env(safe-area-inset-bottom))] backdrop-blur-xl md:hidden"
       >
-        <div className="grid grid-cols-7 gap-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
           {ADMIN_TABS.map((tab) => {
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
@@ -670,8 +670,8 @@ export function AdminPortal() {
                 onClick={() => setActiveTab(tab.id)}
                 className={
                   isSelected
-                    ? 'flex flex-col items-center justify-center gap-1 rounded-xl bg-slate-950 py-2 text-[10px] font-bold text-white'
-                    : 'flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'flex min-h-[48px] min-w-[68px] shrink-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl bg-slate-950 px-2.5 py-1.5 text-[11px] font-bold text-white'
+                    : 'flex min-h-[48px] min-w-[68px] shrink-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900'
                 }
               >
                 <Icon

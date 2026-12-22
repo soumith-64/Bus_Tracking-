@@ -32,6 +32,7 @@ import {
   BusRoadLoader,
   DelayBanner,
   EmptyGateState,
+  InstallAppButton,
   StatusRoadProgress,
   StopTimeline,
   TurnSignalToggle,
@@ -612,14 +613,14 @@ export function ParentPortal() {
             />
 
             {/* Floating Frosted Top Header */}
-            <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 pt-4 md:px-7 md:pt-6">
+            <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pt-3 sm:px-5 sm:pt-4 md:px-7 md:pt-6">
               <Link
                 href="/"
-                className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-white/95 p-2 pr-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3"
+                className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-2xl bg-white/95 p-2 pr-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3"
               >
                 <span className="flex items-center gap-2 md:hidden">
                   <Brand compact />
-                  <span className="text-sm font-extrabold tracking-[-0.04em] text-[#6c1d45]">
+                  <span className="truncate text-sm font-extrabold tracking-[-0.04em] text-[#6c1d45]">
                     PSGiTech
                   </span>
                 </span>
@@ -628,11 +629,11 @@ export function ParentPortal() {
                 </span>
               </Link>
 
-              <div className="pointer-events-auto flex items-center gap-2">
+              <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
                 {!isOnline && (
                   <span
                     role="status"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+                    className="hidden items-center gap-1.5 rounded-full bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-flex"
                   >
                     <WifiOff size={14} aria-hidden="true" />
                     <span>Offline</span>
@@ -660,7 +661,7 @@ export function ParentPortal() {
                     followBus ? 'Stop following bus' : 'Follow bus on map'
                   }
                   title={followBus ? 'Following bus' : 'Follow bus'}
-                  className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${
+                  className={`icon-button hidden shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-grid ${
                     followBus
                       ? 'bg-[#6c1d45] text-white'
                       : 'bg-white/95 text-slate-900'
@@ -680,7 +681,7 @@ export function ParentPortal() {
                       : 'Switch language to Tamil'
                   }
                   title={isTamil ? 'English' : 'தமிழ்'}
-                  className="icon-button relative bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+                  className="icon-button relative hidden bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl md:inline-grid"
                 >
                   <Languages size={19} aria-hidden="true" />
                   <span className="absolute -bottom-1 -right-1 rounded-md bg-[#6c1d45] px-1 py-0.5 text-[9px] font-extrabold leading-none text-white">
@@ -701,6 +702,11 @@ export function ParentPortal() {
                     className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white"
                   />
                 </button>
+
+                <InstallAppButton
+                  compact
+                  className="hidden shadow-lg shadow-slate-900/10 sm:inline-flex"
+                />
 
                 <button
                   type="button"

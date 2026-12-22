@@ -4,7 +4,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Edit3,
   MessageSquare,
-  Phone,
   Save,
   Send,
   User,
@@ -274,21 +273,15 @@ export function StudentProfileAndGrievances({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">
-                      Bus Crew ({assignedDriver.staffRole === 'conductor' ? 'Conductor' : 'Driver'})
+                      Assigned {assignedDriver.staffRole === 'conductor' ? 'Conductor' : 'Driver'}
                     </p>
-                    <p className="mt-0.5 text-xs font-bold text-slate-950">
+                    <p className="mt-0.5 text-xs font-extrabold text-slate-950">
                       {assignedDriver.name}
                     </p>
                   </div>
-                  {assignedDriver.phone && (
-                    <a
-                      href={`tel:${assignedDriver.phone}`}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 shadow-sm"
-                    >
-                      <Phone size={13} aria-hidden="true" />
-                      {assignedDriver.phone}
-                    </a>
-                  )}
+                  <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                    Verified Crew
+                  </span>
                 </div>
               </div>
             )}

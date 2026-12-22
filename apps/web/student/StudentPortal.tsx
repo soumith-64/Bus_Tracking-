@@ -59,6 +59,7 @@ import {
 } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
 import { StudentProfileAndGrievances } from './StudentProfileAndGrievances';
+import { StudentProfileDrawer } from './StudentProfileDrawer';
 import {
   buildBusMarker,
   buildCoveredPath,
@@ -168,6 +169,7 @@ export function StudentPortal() {
   } = useBusData();
 
   const [activeTab, setActiveTab] = useState<StudentSectionId>('status');
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
   const [followBus, setFollowBus] = useState(false);
   const [locale, setLocale] = useState<PortalLocale>('en');
   const [tripShiftOverride, setTripShiftOverride] = useState<
@@ -731,14 +733,14 @@ export function StudentPortal() {
   const isTamil = locale === 'ta';
 
   const renderFloatingHeader = (hasAlertsSection: boolean) => (
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 pt-4 md:px-7 md:pt-6">
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pt-3 sm:px-5 sm:pt-4 md:px-7 md:pt-6">
       <Link
         href="/"
-        className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-white/95 p-2 pr-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3"
+        className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-2xl bg-white/95 p-2 pr-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3"
       >
         <span className="flex items-center gap-2 md:hidden">
           <Brand compact />
-          <span className="text-sm font-extrabold tracking-[-0.04em] text-[#6c1d45]">
+          <span className="truncate text-sm font-extrabold tracking-[-0.04em] text-[#6c1d45]">
             PSGiTech
           </span>
         </span>
@@ -747,11 +749,11 @@ export function StudentPortal() {
         </span>
       </Link>
 
-      <div className="pointer-events-auto flex items-center gap-2">
+      <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
         {!isOnline && (
           <span
             role="status"
-            className="inline-flex items-center gap-1.5 rounded-full bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+            className="hidden items-center gap-1.5 rounded-full bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-flex"
           >
             <WifiOff size={14} aria-hidden="true" />
             <span>Offline</span>
@@ -777,7 +779,7 @@ export function StudentPortal() {
           onClick={() => setFollowBus((prev) => !prev)}
           aria-label={followBus ? 'Stop following bus' : 'Follow bus on map'}
           title={followBus ? 'Following bus' : 'Follow bus'}
-          className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${
+          className={`icon-button hidden shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-grid ${
             followBus
               ? 'bg-[#6c1d45] text-white'
               : 'bg-white/95 text-slate-900'
@@ -793,7 +795,7 @@ export function StudentPortal() {
             isTamil ? 'Switch language to English' : 'Switch language to Tamil'
           }
           title={isTamil ? 'English' : 'தமிழ்'}
-          className="icon-button relative bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+          className="icon-button relative hidden bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl md:inline-grid"
         >
           <Languages size={19} aria-hidden="true" />
           <span className="absolute -bottom-1 -right-1 rounded-md bg-[#6c1d45] px-1 py-0.5 text-[9px] font-extrabold leading-none text-white">
@@ -818,7 +820,7 @@ export function StudentPortal() {
           }}
           aria-label="Open bus alerts"
           title={isTamil ? 'அறிவிப்புகள்' : 'Bus alerts'}
-          className="icon-button relative bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
+          className="icon-button relative hidden bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-grid"
         >
           <Bell size={19} aria-hidden="true" />
           {hasAlertsSection && (
@@ -829,7 +831,10 @@ export function StudentPortal() {
           )}
         </button>
 
-        <InstallAppButton compact className="shadow-lg shadow-slate-900/10" />
+        <InstallAppButton
+          compact
+          className="hidden shadow-lg shadow-slate-900/10 md:inline-flex"
+        />
 
         <button
           type="button"
@@ -842,15 +847,55 @@ export function StudentPortal() {
           <LogOut size={18} aria-hidden="true" />
         </button>
 
-        <div
-          aria-label={`Signed in as ${studentFullName}`}
-          title={session.email}
-          className="grid h-10 w-10 place-items-center rounded-full bg-[#6c1d45] text-xs font-bold text-white shadow-lg shadow-[#6c1d45]/25"
+        <button
+          type="button"
+          data-testid="student-profile-avatar"
+          onClick={() => setProfileDrawerOpen(true)}
+          aria-label={`Open profile for ${studentFullName}`}
+          title={`My Profile (${session.email})`}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#6c1d45] text-xs font-extrabold text-[#f2c966] shadow-lg shadow-[#6c1d45]/25 ring-2 ring-white transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         >
           {studentInitials}
-        </div>
+        </button>
       </div>
     </header>
+  );
+
+  const profileDrawerElement = (
+    <StudentProfileDrawer
+      open={profileDrawerOpen}
+      onClose={() => setProfileDrawerOpen(false)}
+      studentEmail={session.email}
+      studentName={studentFullName}
+      studentInitials={studentInitials}
+      profile={currentUser}
+      allocatedBus={allocatedBus}
+      allocatedRoute={allocatedRoute}
+      selectedStop={selectedStop}
+      assignedDriver={assignedDriver}
+      locale={locale}
+      followBus={followBus}
+      onToggleLocale={handleToggleLocale}
+      onToggleFollowBus={() => setFollowBus((prev) => !prev)}
+      onSaveProfile={(patch) => {
+        store.upsertStudentProfile(session.email, patch);
+        pushToast({
+          title: 'Profile updated',
+          body: 'Your student profile details have been saved.',
+          severity: 'info',
+        });
+      }}
+      onJumpToSection={(section) => {
+        if (section === 'grievances') {
+          document
+            .getElementById('student-grievances')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+        scrollToSection(section);
+      }}
+      onSignOut={handleSignOut}
+    />
   );
 
   // =========================================================================
@@ -1072,6 +1117,8 @@ export function StudentPortal() {
           privacyHref="/privacy"
           transportContact={TRANSPORT_OFFICE_CONTACT}
         />
+
+        {profileDrawerElement}
       </div>
     );
   }
@@ -2067,6 +2114,8 @@ export function StudentPortal() {
         privacyHref="/privacy"
         transportContact={TRANSPORT_OFFICE_CONTACT}
       />
+
+      {profileDrawerElement}
     </div>
   );
 }
