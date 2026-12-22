@@ -254,11 +254,19 @@ function buildWowBusMarkerEl(
   isLive: boolean,
   busNumber?: string,
 ): HTMLDivElement {
-  const wrapper = document.createElement('div');
-  wrapper.style.position = 'relative';
-  wrapper.style.display = 'flex';
-  wrapper.style.alignItems = 'center';
-  wrapper.style.justifyContent = 'center';
+  // IMPORTANT: Never set style.position on the root marker element — MapLibre requires
+  // .maplibregl-marker to remain position: absolute; top: 0; left: 0 so pins never drift on zoom.
+  const root = document.createElement('div');
+  root.style.width = '44px';
+  root.style.height = '44px';
+
+  const inner = document.createElement('div');
+  inner.style.position = 'relative';
+  inner.style.width = '44px';
+  inner.style.height = '44px';
+  inner.style.display = 'flex';
+  inner.style.alignItems = 'center';
+  inner.style.justifyContent = 'center';
 
   if (busNumber) {
     const label = document.createElement('span');
@@ -276,7 +284,7 @@ function buildWowBusMarkerEl(
     label.style.letterSpacing = '0.04em';
     label.style.whiteSpace = 'nowrap';
     label.style.boxShadow = '0 4px 12px rgba(2,6,23,0.28)';
-    wrapper.appendChild(label);
+    inner.appendChild(label);
   }
 
   const badge = document.createElement('div');
@@ -286,8 +294,9 @@ function buildWowBusMarkerEl(
     '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="15" rx="3"/><path d="M6 9h12M8 14h.01M16 14h.01M8 18v2M16 18v2"/></svg>';
   badge.setAttribute('aria-label', busNumber ? `Live bus ${busNumber}` : 'Live college bus');
 
-  wrapper.appendChild(badge);
-  return wrapper;
+  inner.appendChild(badge);
+  root.appendChild(inner);
+  return root;
 }
 
 function buildStopMarkerEl(options: {
@@ -345,18 +354,25 @@ function buildDraftPinEl(): HTMLDivElement {
 }
 
 function buildUserLocationEl(): HTMLDivElement {
-  const el = document.createElement('div');
-  el.setAttribute('aria-label', 'Your current location');
-  el.style.position = 'relative';
-  el.style.width = '22px';
-  el.style.height = '22px';
-  el.style.display = 'grid';
-  el.style.placeItems = 'center';
-  el.innerHTML = `
-    <span style="position:absolute;inset:-8px;border-radius:9999px;background:rgba(5,150,105,0.22);"></span>
+  // IMPORTANT: Keep root element free of inline `position: relative` so MapLibre's
+  // `.maplibregl-marker { position: absolute; top: 0; left: 0 }` anchors (11px, 11px) dead-on [lng, lat] across all zoom levels.
+  const root = document.createElement('div');
+  root.setAttribute('aria-label', 'Your current location');
+  root.style.width = '22px';
+  root.style.height = '22px';
+
+  const inner = document.createElement('div');
+  inner.style.position = 'relative';
+  inner.style.width = '22px';
+  inner.style.height = '22px';
+  inner.style.display = 'grid';
+  inner.style.placeItems = 'center';
+  inner.innerHTML = `
+    <span style="position:absolute;inset:-8px;border-radius:9999px;background:rgba(5,150,105,0.22);pointer-events:none;"></span>
     <span style="width:16px;height:16px;border-radius:9999px;background:#059669;border:3px solid #ffffff;box-shadow:0 3px 10px rgba(5,150,105,0.45);"></span>
   `;
-  return el;
+  root.appendChild(inner);
+  return root;
 }
 
 export function BusLiveMap({
@@ -740,14 +756,22 @@ export function BusLiveMap({
       const lastCoord = fullCoords.length > 1 ? fullCoords[fullCoords.length - 1] : undefined;
       if (firstStop) {
         const el = buildEndpointMarkerEl('start', firstStop.name);
-        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        const marker = new maplibregl.Marker({
+          element: el,
+          anchor: 'bottom',
+          offset: [0, 6],
+        })
           .setLngLat(firstCoord ?? [firstStop.lng, firstStop.lat])
           .addTo(map);
         stopMarkersRef.current.push(marker);
       }
       if (lastStop) {
         const el = buildEndpointMarkerEl('end', lastStop.name);
-        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        const marker = new maplibregl.Marker({
+          element: el,
+          anchor: 'bottom',
+          offset: [0, 6],
+        })
           .setLngLat(lastCoord ?? [lastStop.lng, lastStop.lat])
           .addTo(map);
         stopMarkersRef.current.push(marker);
