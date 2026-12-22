@@ -3,13 +3,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
+  ArrowRightLeft,
   ArrowUp,
   Clock,
   MapPin,
+  Moon,
   Navigation,
   Plus,
   Route as RouteIcon,
   Search,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import {
@@ -20,6 +23,7 @@ import {
   TIME_24H_REGEX,
   type BusRoute,
   type GeoPoint,
+  type RouteDirection,
   type RouteStop,
   type Trip,
 } from '@bus-track/shared';
@@ -40,6 +44,48 @@ export interface RoutesStopsSectionProps {
 }
 
 const ROUTE_ACCENT_COLORS = ['#059669', '#6c1d45', '#0f172a'] as const;
+
+function createCampusStop(direction: RouteDirection, scheduledTime?: string): RouteStop {
+  return {
+    stopId: 'stop-psgitech-campus',
+    name: 'PSG iTech Campus',
+    landmark: 'Neelambur, NH544 Main Gate',
+    location: { ...PSGITECH_CAMPUS },
+    sequence: 0,
+    scheduledTime: scheduledTime ?? (direction === 'from_college' ? '16:45' : '08:30'),
+    distanceFromStartKm: 0,
+    isCampus: true,
+  };
+}
+
+function isCampusStopEntry(stop: RouteStop): boolean {
+  return Boolean(stop.isCampus) || /psg\s*i?tech/i.test(stop.name);
+}
+
+/**
+ * Ensures PSG iTech Campus is ALWAYS the LAST stop for Morning (`to_college`)
+ * and ALWAYS the FIRST stop for Evening (`from_college`).
+ */
+function normalizeStopsForDirection(
+  stops: RouteStop[],
+  direction: RouteDirection
+): RouteStop[] {
+  const existingCampus = stops.find(isCampusStopEntry);
+  const nonCampusStops = stops.filter((s) => !isCampusStopEntry(s));
+  const campusStop: RouteStop = existingCampus
+    ? {
+        ...existingCampus,
+        isCampus: true,
+        scheduledTime:
+          existingCampus.scheduledTime ||
+          (direction === 'from_college' ? '16:45' : '08:30'),
+      }
+    : createCampusStop(direction);
+
+  return direction === 'from_college'
+    ? [campusStop, ...nonCampusStops]
+    : [...nonCampusStops, campusStop];
+}
 
 function recalculateRouteGeometry(
   route: BusRoute,
@@ -88,6 +134,7 @@ export function RoutesStopsSection({
   // Create Route form state
   const [newRouteCode, setNewRouteCode] = useState('');
   const [newRouteName, setNewRouteName] = useState('');
+  const [newDirection, setNewDirection] = useState<RouteDirection>('to_college');
   const [newStartTime, setNewStartTime] = useState('07:30');
   const [routeError, setRouteError] = useState<string | null>(null);
 
@@ -172,15 +219,19 @@ export function RoutesStopsSection({
 
     setRouteError(null);
     const id = `route-${Date.now().toString(36)}`;
+    const campusStop = createCampusStop(
+      newDirection,
+      newDirection === 'from_college' ? startTime : '08:30'
+    );
     const created: BusRoute = {
       id,
       code,
       name,
       description: `${code} · ${name}`,
-      direction: 'to_college',
+      direction: newDirection,
       startTime,
-      stops: [],
-      polyline: [],
+      stops: [campusStop],
+      polyline: [campusStop.location],
       totalDistanceKm: 0,
       historicalSpeedKmh: 28,
       assignedBusId: null,
@@ -188,11 +239,14 @@ export function RoutesStopsSection({
       active: true,
     };
 
-    onUpsertRoute(created, `Created route ${code} — ${name}.`);
+    onUpsertRoute(
+      created,
+      `Created ${newDirection === 'from_college' ? 'Evening' : 'Morning'} route ${code} — ${name} (PSG iTech pinned as ${newDirection === 'from_college' ? 'first' : 'end'} stop).`
+    );
     setSelectedRouteId(id);
     setNewRouteCode('');
     setNewRouteName('');
-    setNewStartTime('07:30');
+    setNewStartTime(newDirection === 'from_college' ? '16:45' : '07:30');
   };
 
   const handleMapClick = (coords: LatLngPoint) => {
@@ -319,8 +373,9 @@ export function RoutesStopsSection({
 
     setStopError(null);
 
+    const isAddingCampus = /psg\s*i?tech/i.test(trimmedName);
     const newStop: RouteStop = {
-      stopId: `stop-${Date.now().toString(36)}`,
+      stopId: isAddingCampus ? 'stop-psgitech-campus' : `stop-${Date.now().toString(36)}`,
       name: trimmedName,
       landmark: landmark.trim() || undefined,
       location: {
@@ -330,9 +385,17 @@ export function RoutesStopsSection({
       sequence: selectedRoute.stops.length,
       scheduledTime: scheduledTime.trim(),
       distanceFromStartKm: selectedRoute.totalDistanceKm,
+      isCampus: isAddingCampus,
     };
 
-    const nextStops = [...selectedRoute.stops, newStop];
+    // Keep PSG iTech Campus pinned as LAST stop in Morning and FIRST stop in Evening
+    const baseStops = isAddingCampus
+      ? selectedRoute.stops.filter((s) => !isCampusStopEntry(s))
+      : selectedRoute.stops;
+    const nextStops = normalizeStopsForDirection(
+      [...baseStops, newStop],
+      selectedRoute.direction
+    );
     void saveRouteWithRoadSnap(
       selectedRoute,
       nextStops,
@@ -345,6 +408,42 @@ export function RoutesStopsSection({
     setPinnedPlaceLabel('');
     setPlaceSearchQuery('');
     setSearchResults([]);
+  };
+
+  const handleToggleRouteDirection = (targetDirection: RouteDirection) => {
+    if (!selectedRoute) return;
+    const nonCampus = selectedRoute.stops.filter((s) => !isCampusStopEntry(s));
+    const orderedNonCampus =
+      selectedRoute.direction !== targetDirection
+        ? [...nonCampus].reverse()
+        : nonCampus;
+    const campusStop = createCampusStop(
+      targetDirection,
+      targetDirection === 'from_college' ? selectedRoute.startTime : '08:30'
+    );
+    const nextStops =
+      targetDirection === 'from_college'
+        ? [campusStop, ...orderedNonCampus]
+        : [...orderedNonCampus, campusStop];
+
+    const updatedRoute: BusRoute = {
+      ...selectedRoute,
+      direction: targetDirection,
+      startTime:
+        targetDirection === 'from_college' && selectedRoute.startTime < '12:00'
+          ? '16:45'
+          : targetDirection === 'to_college' && selectedRoute.startTime >= '12:00'
+            ? '07:30'
+            : selectedRoute.startTime,
+    };
+
+    void saveRouteWithRoadSnap(
+      updatedRoute,
+      nextStops,
+      targetDirection === 'from_college'
+        ? `Switched ${selectedRoute.code} to Evening (PSG iTech as first stop).`
+        : `Switched ${selectedRoute.code} to Morning (PSG iTech as end stop).`
+    );
   };
 
   const handleMoveStop = (index: number, direction: -1 | 1) => {
@@ -378,11 +477,15 @@ export function RoutesStopsSection({
   };
 
   const handleManualRoadSnap = () => {
-    if (!selectedRoute || selectedRoute.stops.length < 2) return;
+    if (!selectedRoute || selectedRoute.stops.length < 1) return;
+    const normalized = normalizeStopsForDirection(
+      selectedRoute.stops,
+      selectedRoute.direction
+    );
     void saveRouteWithRoadSnap(
       selectedRoute,
-      selectedRoute.stops,
-      `Snapping ${selectedRoute.name} to real roads...`
+      normalized,
+      `Snapping ${selectedRoute.name} to real roads with PSG iTech Campus...`
     );
   };
 
@@ -397,7 +500,7 @@ export function RoutesStopsSection({
 
           <form
             onSubmit={handleCreateRoute}
-            className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end"
+            className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end"
             noValidate
           >
             <div>
@@ -419,7 +522,7 @@ export function RoutesStopsSection({
               />
             </div>
 
-            <div className="lg:col-span-1">
+            <div>
               <label
                 htmlFor="new-route-name"
                 className="block text-xs font-bold text-slate-700"
@@ -436,6 +539,28 @@ export function RoutesStopsSection({
                 className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
                 required
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-route-direction"
+                className="block text-xs font-bold text-slate-700"
+              >
+                Trip Shift
+              </label>
+              <select
+                id="new-route-direction"
+                value={newDirection}
+                onChange={(e) => {
+                  const dir = e.target.value as RouteDirection;
+                  setNewDirection(dir);
+                  setNewStartTime(dir === 'from_college' ? '16:45' : '07:30');
+                }}
+                className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-semibold text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+              >
+                <option value="to_college">Morning (Ends at PSG iTech)</option>
+                <option value="from_college">Evening (Starts at PSG iTech)</option>
+              </select>
             </div>
 
             <div>
@@ -780,31 +905,67 @@ export function RoutesStopsSection({
           {/* Ordered Stops List */}
           <section aria-label="Ordered route stops" className="lg:col-span-5">
             <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
-                    Ordered Stops ({selectedRoute.stops.length})
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    {snappingRoads
-                      ? 'Calculating road route along streets...'
-                      : selectedRoute.polyline.length > selectedRoute.stops.length + 2
-                        ? `Road route snapped (${selectedRoute.totalDistanceKm.toFixed(1)} km)`
-                        : 'Route snaps automatically to real roads'}
-                  </p>
+              <div className="mb-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                      Ordered Stops ({selectedRoute.stops.length})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {snappingRoads
+                        ? 'Calculating road route along streets...'
+                        : selectedRoute.direction === 'from_college'
+                          ? `Evening · Starts at PSG iTech (${selectedRoute.totalDistanceKm.toFixed(1)} km)`
+                          : `Morning · Ends at PSG iTech (${selectedRoute.totalDistanceKm.toFixed(1)} km)`}
+                    </p>
+                  </div>
+
+                  {selectedRoute.stops.length >= 1 && (
+                    <button
+                      type="button"
+                      disabled={snappingRoads}
+                      onClick={handleManualRoadSnap}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
+                      {snappingRoads ? 'Snapping...' : 'Snap to Roads'}
+                    </button>
+                  )}
                 </div>
 
-                {selectedRoute.stops.length >= 2 && (
+                {/* Morning (Ends at PSG iTech) <-> Evening (Starts at PSG iTech) Switcher */}
+                <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1">
                   <button
                     type="button"
-                    disabled={snappingRoads}
-                    onClick={handleManualRoadSnap}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+                    onClick={() => handleToggleRouteDirection('to_college')}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors ${
+                      selectedRoute.direction === 'to_college'
+                        ? 'bg-slate-950 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-950'
+                    }`}
                   >
-                    <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
-                    {snappingRoads ? 'Snapping...' : 'Snap to Roads'}
+                    <Sun
+                      className={`h-3.5 w-3.5 ${selectedRoute.direction === 'to_college' ? 'text-[#f2c966]' : ''}`}
+                      aria-hidden="true"
+                    />
+                    Morning (End: PSG iTech)
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => handleToggleRouteDirection('from_college')}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors ${
+                      selectedRoute.direction === 'from_college'
+                        ? 'bg-[#6c1d45] text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-950'
+                    }`}
+                  >
+                    <Moon
+                      className={`h-3.5 w-3.5 ${selectedRoute.direction === 'from_college' ? 'text-[#f2c966]' : ''}`}
+                      aria-hidden="true"
+                    />
+                    Evening (First: PSG iTech)
+                  </button>
+                </div>
               </div>
 
               {selectedRoute.stops.length === 0 ? (
@@ -830,8 +991,11 @@ export function RoutesStopsSection({
                                 {stop.name}
                               </p>
                               {stop.isCampus && (
-                                <span className="rounded-full bg-[#6c1d45] px-2 py-0.5 text-[10px] font-bold uppercase text-[#f2c966]">
-                                  Campus
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#6c1d45] px-2 py-0.5 text-[10px] font-bold uppercase text-[#f2c966]">
+                                  <ArrowRightLeft className="h-2.5 w-2.5" aria-hidden="true" />
+                                  {selectedRoute.direction === 'from_college'
+                                    ? 'First Stop · Campus'
+                                    : 'End Stop · Campus'}
                                 </span>
                               )}
                             </div>
