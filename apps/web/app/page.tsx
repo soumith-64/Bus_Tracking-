@@ -21,6 +21,7 @@ export default function HomePage() {
   useEffect(() => {
     if (!ready || !session) return;
     if (session.role === 'admin') router.replace('/admin');
+    else if (session.role === 'management') router.replace('/management');
     else if (session.role === 'driver') router.replace('/driver');
     else if (session.role === 'parent') router.replace('/parent');
     else router.replace('/student');
@@ -35,6 +36,7 @@ export default function HomePage() {
     }
     setError(null);
     if (res.role === 'admin') router.push('/admin');
+    else if (res.role === 'management') router.push('/management');
     else if (res.role === 'driver') router.push('/driver');
     else router.push('/student');
   };
@@ -172,7 +174,7 @@ export default function HomePage() {
                 <ArrowRight size={17} aria-hidden="true" />
               </button>
 
-              <div className="flex items-center justify-between pt-2 text-xs font-semibold text-slate-500">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs font-semibold text-slate-500">
                 <button
                   type="button"
                   onClick={() => {
@@ -181,7 +183,17 @@ export default function HomePage() {
                   }}
                   className="hover:text-[#6c1d45]"
                 >
-                  Admin login
+                  Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmail('management@psgitech.ac.in');
+                    setError(null);
+                  }}
+                  className="hover:text-[#6c1d45]"
+                >
+                  Management
                 </button>
                 <button
                   type="button"
@@ -191,7 +203,17 @@ export default function HomePage() {
                   }}
                   className="hover:text-[#6c1d45]"
                 >
-                  Driver login
+                  Driver
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmail('conductor1@psgitech.ac.in');
+                    setError(null);
+                  }}
+                  className="hover:text-[#6c1d45]"
+                >
+                  Conductor
                 </button>
                 <Link href="/privacy" className="hover:text-emerald-700">
                   Privacy

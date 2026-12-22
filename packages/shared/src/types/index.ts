@@ -1,4 +1,4 @@
-export type UserRole = 'student' | 'parent' | 'driver' | 'admin';
+export type UserRole = 'student' | 'parent' | 'driver' | 'admin' | 'management';
 
 export type TripStatus =
   | 'scheduled'
@@ -92,6 +92,7 @@ export interface DriverProfile {
   email: string;
   phone: string;
   licenseNumber: string;
+  staffRole?: 'driver' | 'conductor';
   assignedBusId: string | null;
   assignedRouteId: string | null;
   active: boolean;
@@ -179,6 +180,11 @@ export interface UserProfile {
   phone?: string;
   rollNumber?: string;
   department?: string;
+  guardianName?: string;
+  guardianPhone?: string;
+  bloodGroup?: string;
+  address?: string;
+  seatNumber?: string;
   routeId: string | null;
   stopId: string | null;
   linkedStudentId?: string | null;
@@ -293,4 +299,46 @@ export interface BusChangeRequest {
   reviewedAt?: number | null;
   reviewedBy?: string | null;
   adminNote?: string | null;
+}
+
+export type GrievanceCategory =
+  | 'delay'
+  | 'safety'
+  | 'bus_condition'
+  | 'route_stop'
+  | 'staff_behavior'
+  | 'allocation'
+  | 'other';
+
+export type GrievancePriority = 'low' | 'medium' | 'high' | 'urgent';
+
+export type GrievanceStatus = 'open' | 'in_progress' | 'resolved' | 'closed';
+
+export interface GrievanceComment {
+  id: string;
+  authorName: string;
+  authorRole: UserRole;
+  text: string;
+  createdAt: number;
+}
+
+export interface Grievance {
+  id: string;
+  ticketNo: string;
+  submittedByEmail: string;
+  submittedByName: string;
+  submittedByRole: UserRole;
+  routeId: string | null;
+  busCode: string | null;
+  category: GrievanceCategory;
+  priority: GrievancePriority;
+  status: GrievanceStatus;
+  subject: string;
+  description: string;
+  escalated: boolean;
+  resolutionNote: string;
+  reviewedBy?: string | null;
+  comments: GrievanceComment[];
+  createdAt: number;
+  updatedAt: number;
 }

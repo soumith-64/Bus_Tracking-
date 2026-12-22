@@ -16,11 +16,13 @@ import {
   Gauge,
   LogOut,
   MapPinOff,
+  MessageSquare,
   Navigation,
   Pause,
   Play,
   Radio,
   RefreshCw,
+  Send,
   ShieldAlert,
   Square,
   Wifi,
@@ -32,6 +34,8 @@ import {
   samplePointAlongPolyline,
   snapToRoute,
   type DelayReason,
+  type GrievanceCategory,
+  type GrievancePriority,
   type PushLocationInput,
   type StopEta,
   type Trip,
@@ -112,10 +116,11 @@ const DELAY_PRESETS: readonly DelayPresetOption[] = [
 ];
 
 const NAV_LINKS = [
-  { href: '/student', label: 'Student Map', active: false },
+  { href: '/student', label: 'Student', active: false },
   { href: '/parent', label: 'Parent', active: false },
-  { href: '/driver', label: 'Driver', active: true },
+  { href: '/driver', label: 'Driver / Conductor', active: true },
   { href: '/admin', label: 'Admin', active: false },
+  { href: '/management', label: 'Management', active: false },
   { href: '/privacy', label: 'Privacy', active: false },
 ] as const;
 
@@ -178,6 +183,12 @@ export function DriverPortal() {
   const [engineScope, animateEngine] = useAnimate<HTMLButtonElement>();
 
   const [selectedDriverId, setSelectedDriverId] = useState<string>('driver-1');
+  const [grievanceCategory, setGrievanceCategory] =
+    useState<GrievanceCategory>('bus_condition');
+  const [grievancePriority, setGrievancePriority] =
+    useState<GrievancePriority>('medium');
+  const [grievanceSubject, setGrievanceSubject] = useState('');
+  const [grievanceDescription, setGrievanceDescription] = useState('');
   const [delayPanelOpen, setDelayPanelOpen] = useState(false);
   const [selectedDelayReason, setSelectedDelayReason] =
     useState<DelayReason>('traffic');
@@ -861,10 +872,12 @@ export function DriverPortal() {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
-                Driver Console
+                {selectedDriver?.staffRole === 'conductor'
+                  ? 'Conductor Phone GPS Console'
+                  : 'Driver / Conductor Console'}
               </p>
               <h1 className="mt-2 text-3xl font-extrabold tracking-[-0.04em] text-slate-950 md:text-4xl">
-                Trip &amp; GPS Control
+                Trip &amp; Live Phone GPS
               </h1>
               <p className="mt-1.5 text-sm leading-6 text-slate-500">
                 {assignedBus?.code ?? 'Unassigned'} · {assignedRoute?.name ?? 'No route'}
@@ -1547,6 +1560,105 @@ export function DriverPortal() {
                 </div>
               )}
             </div>
+          </section>
+
+          {/* Quick Driver / Conductor Issue & Grievance Report */}
+          <section
+            aria-label="Report bus issue or grievance"
+            className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm"
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#6c1d45]/10 text-[#6c1d45]">
+                <MessageSquare className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-base font-extrabold text-slate-950">
+                  Report Bus Issue / Grievance
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Send maintenance, roadblock, or passenger issues directly to Admin &amp; Management
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!grievanceSubject.trim() || !grievanceDescription.trim()) return;
+                const ticket = store.submitGrievance({
+                  submittedByEmail: selectedDriver?.email ?? 'driver@psgitech.ac.in',
+                  submittedByName: selectedDriver?.name ?? 'Bus Crew',
+                  submittedByRole: 'driver',
+                  routeId: assignedRoute?.id ?? null,
+                  busCode: assignedBus?.code ?? null,
+                  category: grievanceCategory,
+                  priority: grievancePriority,
+                  subject: grievanceSubject.trim(),
+                  description: grievanceDescription.trim(),
+                });
+                setGrievanceSubject('');
+                setGrievanceDescription('');
+                pushToast({
+                  title: `Issue ${ticket.ticketNo} logged`,
+                  body: 'Transport Admin and Management have been notified.',
+                  severity: 'info',
+                });
+              }}
+              className="space-y-3"
+            >
+              <div className="grid gap-3 sm:grid-cols-2">
+                <select
+                  aria-label="Issue category"
+                  value={grievanceCategory}
+                  onChange={(e) =>
+                    setGrievanceCategory(e.target.value as GrievanceCategory)
+                  }
+                  className="h-10 rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                >
+                  <option value="bus_condition">Bus Condition / Maintenance</option>
+                  <option value="route_stop">Route / Stop Blockage</option>
+                  <option value="delay">Traffic / Schedule Delay</option>
+                  <option value="safety">Safety Concern</option>
+                  <option value="other">Other</option>
+                </select>
+                <select
+                  aria-label="Issue priority"
+                  value={grievancePriority}
+                  onChange={(e) =>
+                    setGrievancePriority(e.target.value as GrievancePriority)
+                  }
+                  className="h-10 rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                >
+                  <option value="low">Low Priority</option>
+                  <option value="medium">Medium Priority</option>
+                  <option value="high">High Priority</option>
+                  <option value="urgent">Urgent (Escalates to Management)</option>
+                </select>
+              </div>
+              <input
+                type="text"
+                required
+                value={grievanceSubject}
+                onChange={(e) => setGrievanceSubject(e.target.value)}
+                placeholder="Brief issue summary..."
+                className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-semibold text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+              />
+              <textarea
+                rows={2}
+                required
+                value={grievanceDescription}
+                onChange={(e) => setGrievanceDescription(e.target.value)}
+                placeholder="Details for Transport Admin & Management..."
+                className="w-full rounded-xl border border-slate-200 bg-[#f5f8f7] p-3 text-xs font-medium text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+              />
+              <button
+                type="submit"
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#6c1d45] px-4 text-xs font-bold text-white hover:bg-[#581637]"
+              >
+                <Send className="h-3.5 w-3.5 text-[#f2c966]" aria-hidden="true" />
+                Submit Issue
+              </button>
+            </form>
           </section>
 
           <PrivacyNoteBanner variant="compact" privacyHref="/privacy" />

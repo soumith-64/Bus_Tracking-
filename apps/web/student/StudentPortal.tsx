@@ -45,9 +45,12 @@ import {
   PSGITECH_CAMPUS,
   deriveStudentStatus,
   type BusChangeRequestStatus,
+  type GrievanceCategory,
+  type GrievancePriority,
   type NotificationPreferences,
 } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
+import { StudentProfileAndGrievances } from './StudentProfileAndGrievances';
 import {
   buildBusMarker,
   buildCoveredPath,
@@ -1808,6 +1811,62 @@ export function StudentPortal() {
                 </section>
               </div>
             </div>
+
+            {/* STUDENT PROFILE & COMPLAINTS / GRIEVANCES */}
+            {session && (
+              <div className="mt-6">
+                <StudentProfileAndGrievances
+                  studentEmail={session.email}
+                  studentName={allocation.studentName || session.name}
+                  profile={currentUser}
+                  allocatedBus={allocatedBus}
+                  allocatedRoute={allocatedRoute}
+                  selectedStop={selectedStop}
+                  assignedDriver={assignedDriver}
+                  grievances={state.grievances}
+                  onSaveProfile={(patch) => {
+                    store.upsertStudentProfile(session.email, patch);
+                    pushToast({
+                      title: 'Profile updated',
+                      body: 'Your student profile details have been saved.',
+                      severity: 'info',
+                    });
+                  }}
+                  onSubmitGrievance={(input: {
+                    category: GrievanceCategory;
+                    priority: GrievancePriority;
+                    subject: string;
+                    description: string;
+                  }) => {
+                    const ticket = store.submitGrievance({
+                      submittedByEmail: session.email,
+                      submittedByName: currentUser?.name ?? session.name,
+                      submittedByRole: 'student',
+                      routeId: allocatedRoute?.id ?? null,
+                      busCode: allocatedBus?.code ?? null,
+                      ...input,
+                    });
+                    pushToast({
+                      title: `Grievance ${ticket.ticketNo} submitted`,
+                      body: 'Admin and Management have been notified.',
+                      severity: 'info',
+                    });
+                  }}
+                  onReplyGrievance={(grievanceId, text) => {
+                    store.addGrievanceComment(grievanceId, {
+                      authorName: currentUser?.name ?? session.name,
+                      authorRole: 'student',
+                      text,
+                    });
+                    pushToast({
+                      title: 'Reply sent',
+                      body: 'Your follow-up was added to the grievance.',
+                      severity: 'info',
+                    });
+                  }}
+                />
+              </div>
+            )}
           </div>
         </section>
 

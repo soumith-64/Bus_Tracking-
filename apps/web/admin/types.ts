@@ -6,6 +6,7 @@ export type AdminTabId =
   | 'routes'
   | 'assignments'
   | 'students'
+  | 'grievances'
   | 'notices'
   | 'reports';
 

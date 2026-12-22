@@ -2,11 +2,14 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  Bus as BusIcon,
   Check,
   GraduationCap,
   Inbox,
   Plus,
+  Search,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -26,6 +29,9 @@ export interface StudentAllocationsSectionProps {
   busChangeRequests: BusChangeRequest[];
   adminIdentity: string;
   onAllocateStudent: (input: Omit<StudentBusAllocation, 'allocatedAt'>) => void;
+  onBulkAllocateStudents?: (
+    entries: Array<Omit<StudentBusAllocation, 'allocatedAt'>>
+  ) => void;
   onRemoveAllocation: (email: string) => void;
   onReviewRequest: (
     requestId: string,
@@ -41,11 +47,15 @@ export function StudentAllocationsSection({
   busChangeRequests,
   adminIdentity,
   onAllocateStudent,
+  onBulkAllocateStudents,
   onRemoveAllocation,
   onReviewRequest,
 }: StudentAllocationsSectionProps) {
+  const [allocMode, setAllocMode] = useState<'single' | 'bulk'>('single');
   const [studentEmail, setStudentEmail] = useState('');
   const [studentName, setStudentName] = useState('');
+  const [bulkEmailsText, setBulkEmailsText] = useState('');
+  const [allocSearch, setAllocSearch] = useState('');
   const [selectedRouteId, setSelectedRouteId] = useState<string>(routes[0]?.id ?? '');
   const [selectedStopId, setSelectedStopId] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -86,6 +96,78 @@ export function StudentAllocationsSection({
     () => busChangeRequests.filter((req) => req.status !== 'pending'),
     [busChangeRequests]
   );
+
+  const allocationCountByRoute = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const a of allocations) {
+      counts[a.routeId] = (counts[a.routeId] ?? 0) + 1;
+    }
+    return counts;
+  }, [allocations]);
+
+  const filteredAllocations = useMemo(() => {
+    const q = allocSearch.trim().toLowerCase();
+    if (!q) return allocations;
+    return allocations.filter(
+      (a) =>
+        a.studentName.toLowerCase().includes(q) ||
+        a.email.toLowerCase().includes(q) ||
+        (routeById[a.routeId]?.name.toLowerCase().includes(q) ?? false) ||
+        (routeById[a.routeId]?.code.toLowerCase().includes(q) ?? false)
+    );
+  }, [allocSearch, allocations, routeById]);
+
+  const handleBulkAllocateSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedRoute) {
+      setFormError('Create a route first before allotting a bus.');
+      return;
+    }
+    const rawTokens = bulkEmailsText
+      .split(/[\n,;]+/)
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+
+    if (rawTokens.length === 0) {
+      setFormError('Paste at least one @psgitech.ac.in student email.');
+      return;
+    }
+    const invalid = rawTokens.filter((e) => !isPsgCollegeEmail(e));
+    if (invalid.length > 0) {
+      setFormError(`Invalid college email(s): ${invalid.slice(0, 3).join(', ')}`);
+      return;
+    }
+
+    const busId = selectedRoute.assignedBusId ?? buses[0]?.id ?? '';
+    const stopId =
+      selectedStopId && selectedRoute.stops.some((s) => s.stopId === selectedStopId)
+        ? selectedStopId
+        : selectedRoute.stops[0]?.stopId ?? null;
+
+    const entries = rawTokens.map((email) => {
+      const derivedName = (email.split('@')[0] ?? 'Student')
+        .split(/[._-]+/)
+        .filter(Boolean)
+        .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+        .join(' ');
+      return {
+        email,
+        studentName: derivedName || 'Student',
+        busId,
+        routeId: selectedRoute.id,
+        stopId,
+        allocatedBy: adminIdentity,
+      };
+    });
+
+    setFormError(null);
+    if (onBulkAllocateStudents) {
+      onBulkAllocateStudents(entries);
+    } else {
+      entries.forEach((entry) => onAllocateStudent(entry));
+    }
+    setBulkEmailsText('');
+  };
 
   const handleAllocateSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -128,6 +210,67 @@ export function StudentAllocationsSection({
 
   return (
     <div className="space-y-6">
+      {/* Quick Visual Bus Capacity Overview (Click any route card to select for allocation) */}
+      {routes.length > 0 && (
+        <section aria-label="Bus capacity overview">
+          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            {routes.map((route) => {
+              const bus = route.assignedBusId ? busById[route.assignedBusId] : null;
+              const capacity = bus?.capacity ?? 45;
+              const count = allocationCountByRoute[route.id] ?? 0;
+              const pct = Math.min(100, Math.round((count / Math.max(1, capacity)) * 100));
+              const isSelected = route.id === effectiveRouteId;
+              return (
+                <button
+                  key={route.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedRouteId(route.id);
+                    setSelectedStopId('');
+                  }}
+                  className={`rounded-[24px] border p-4 text-left transition-all ${
+                    isSelected
+                      ? 'border-slate-950 bg-slate-950 text-white shadow-lg'
+                      : 'border-slate-200 bg-white text-slate-950 shadow-sm hover:border-[#6c1d45]/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.12em] ${
+                        isSelected ? 'text-[#f2c966]' : 'text-[#6c1d45]'
+                      }`}
+                    >
+                      <BusIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                      {route.code} {bus ? `· ${bus.code}` : ''}
+                    </span>
+                    <span className="text-xs font-extrabold tabular-eta">
+                      {count} / {capacity} seats
+                    </span>
+                  </div>
+                  <p className="mt-1.5 truncate text-sm font-extrabold">{route.name}</p>
+                  <div
+                    className={`mt-3 h-2 w-full overflow-hidden rounded-full ${
+                      isSelected ? 'bg-white/15' : 'bg-slate-100'
+                    }`}
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        pct >= 90
+                          ? 'bg-rose-500'
+                          : pct >= 70
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Bus Change Requests Queue */}
       <section aria-label="Bus change requests queue">
         <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
@@ -292,58 +435,118 @@ export function StudentAllocationsSection({
       <div className="grid gap-6 lg:grid-cols-12">
         <section aria-label="Allot bus to student" className="lg:col-span-5">
           <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-5 flex items-center gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
-                <GraduationCap className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div>
-                <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
-                  Allot Bus to Student
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Assign a route and boarding stop by college email
-                </p>
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
+                  <GraduationCap className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                    Allot Bus to Student
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Single or bulk assign by college email
+                  </p>
+                </div>
+              </div>
+              <div className="flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAllocMode('single');
+                    setFormError(null);
+                  }}
+                  className={
+                    allocMode === 'single'
+                      ? 'rounded-lg bg-white px-2.5 py-1 text-slate-950 shadow-sm'
+                      : 'px-2.5 py-1 text-slate-500'
+                  }
+                >
+                  Single
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAllocMode('bulk');
+                    setFormError(null);
+                  }}
+                  className={
+                    allocMode === 'bulk'
+                      ? 'inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-slate-950 shadow-sm'
+                      : 'inline-flex items-center gap-1 px-2.5 py-1 text-slate-500'
+                  }
+                >
+                  <Users className="h-3 w-3" aria-hidden="true" />
+                  Bulk
+                </button>
               </div>
             </div>
 
-            <form onSubmit={handleAllocateSubmit} className="space-y-3.5" noValidate>
-              <div>
-                <label
-                  htmlFor="alloc-student-email"
-                  className="block text-xs font-bold text-slate-700"
-                >
-                  Student email (@psgitech.ac.in)
-                </label>
-                <input
-                  id="alloc-student-email"
-                  data-testid="alloc-student-email"
-                  type="email"
-                  value={studentEmail}
-                  onChange={(e) => setStudentEmail(e.target.value)}
-                  placeholder="student@psgitech.ac.in"
-                  className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
-                  required
-                />
-              </div>
+            <form
+              onSubmit={
+                allocMode === 'bulk' ? handleBulkAllocateSubmit : handleAllocateSubmit
+              }
+              className="space-y-3.5"
+              noValidate
+            >
+              {allocMode === 'single' ? (
+                <>
+                  <div>
+                    <label
+                      htmlFor="alloc-student-email"
+                      className="block text-xs font-bold text-slate-700"
+                    >
+                      Student email (@psgitech.ac.in)
+                    </label>
+                    <input
+                      id="alloc-student-email"
+                      data-testid="alloc-student-email"
+                      type="email"
+                      value={studentEmail}
+                      onChange={(e) => setStudentEmail(e.target.value)}
+                      placeholder="student@psgitech.ac.in"
+                      className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+                      required
+                    />
+                  </div>
 
-              <div>
-                <label
-                  htmlFor="alloc-student-name"
-                  className="block text-xs font-bold text-slate-700"
-                >
-                  Student name
-                </label>
-                <input
-                  id="alloc-student-name"
-                  data-testid="alloc-student-name"
-                  type="text"
-                  value={studentName}
-                  onChange={(e) => setStudentName(e.target.value)}
-                  placeholder="Full name"
-                  className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
-                  required
-                />
-              </div>
+                  <div>
+                    <label
+                      htmlFor="alloc-student-name"
+                      className="block text-xs font-bold text-slate-700"
+                    >
+                      Student name
+                    </label>
+                    <input
+                      id="alloc-student-name"
+                      data-testid="alloc-student-name"
+                      type="text"
+                      value={studentName}
+                      onChange={(e) => setStudentName(e.target.value)}
+                      placeholder="Full name"
+                      className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] px-3.5 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+                      required
+                    />
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="alloc-bulk-emails"
+                    className="block text-xs font-bold text-slate-700"
+                  >
+                    Student emails (one per line or comma-separated)
+                  </label>
+                  <textarea
+                    id="alloc-bulk-emails"
+                    rows={4}
+                    value={bulkEmailsText}
+                    onChange={(e) => setBulkEmailsText(e.target.value)}
+                    placeholder={'23cs001@psgitech.ac.in\n23cs002@psgitech.ac.in\n23ec015@psgitech.ac.in'}
+                    className="mt-1.5 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] p-3 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+              )}
 
               <div>
                 <label
@@ -422,7 +625,7 @@ export function StudentAllocationsSection({
                 className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-5 text-sm font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637] disabled:opacity-45"
               >
                 <Plus className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
-                Allot Bus
+                {allocMode === 'bulk' ? 'Bulk Allot Students' : 'Allot Bus'}
               </button>
             </form>
           </div>
@@ -430,20 +633,36 @@ export function StudentAllocationsSection({
 
         <section aria-label="Allocated students list" className="lg:col-span-7">
           <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-4">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
                 Allocated Students ({allocations.length})
               </h2>
+              {allocations.length > 0 && (
+                <div className="relative w-full sm:w-56">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={allocSearch}
+                    onChange={(e) => setAllocSearch(e.target.value)}
+                    placeholder="Filter by name, email, route..."
+                    aria-label="Filter allocated students"
+                    className="h-9 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] pl-8 pr-3 text-xs font-medium text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+              )}
             </div>
 
-            {allocations.length === 0 ? (
+            {filteredAllocations.length === 0 ? (
               <EmptyGateState
-                title="No students allocated yet"
+                title={allocations.length === 0 ? 'No students allocated yet' : 'No matching students'}
                 description="Allot a bus to a student using their @psgitech.ac.in email."
               />
             ) : (
               <div className="space-y-2.5">
-                {allocations.map((alloc) => {
+                {filteredAllocations.map((alloc) => {
                   const route = routeById[alloc.routeId];
                   const bus = alloc.busId ? busById[alloc.busId] : null;
                   const stop = route?.stops.find((s) => s.stopId === alloc.stopId);

@@ -8,6 +8,7 @@ import {
   MapPin,
   Plus,
   Route as RouteIcon,
+  Search,
   Trash2,
 } from 'lucide-react';
 import {
@@ -94,11 +95,12 @@ export function RoutesStopsSection({
     routes[0]?.id ?? ''
   );
   const [draftPin, setDraftPin] = useState<LatLngPoint | null>(null);
+  const [pinnedPlaceLabel, setPinnedPlaceLabel] = useState<string>('');
+  const [placeSearchQuery, setPlaceSearchQuery] = useState<string>('');
+  const [searchingPlace, setSearchingPlace] = useState<boolean>(false);
   const [stopName, setStopName] = useState<string>('');
   const [landmark, setLandmark] = useState<string>('');
   const [scheduledTime, setScheduledTime] = useState<string>('07:40');
-  const [latInput, setLatInput] = useState<string>('');
-  const [lngInput, setLngInput] = useState<string>('');
   const [stopError, setStopError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -190,9 +192,66 @@ export function RoutesStopsSection({
 
   const handleMapClick = (coords: LatLngPoint) => {
     setDraftPin(coords);
-    setLatInput(coords.lat.toFixed(6));
-    setLngInput(coords.lng.toFixed(6));
+    setPinnedPlaceLabel('Location pinned on map');
     setStopError(null);
+
+    // Reverse geocode via OpenStreetMap Nominatim to suggest stop name automatically
+    fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=16`
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { display_name?: string } | null) => {
+        if (data?.display_name) {
+          const shortPlace = data.display_name
+            .split(',')
+            .slice(0, 2)
+            .join(', ')
+            .trim();
+          setPinnedPlaceLabel(shortPlace);
+          setStopName((prev) => (prev.trim() ? prev : shortPlace));
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  const handlePlaceSearch = async () => {
+    const q = placeSearchQuery.trim();
+    if (!q) return;
+    setSearchingPlace(true);
+    setStopError(null);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`
+      );
+      if (!res.ok) {
+        setStopError('Could not search places right now. Click directly on the map to pin.');
+        return;
+      }
+      const results = (await res.json()) as Array<{
+        lat: string;
+        lon: string;
+        display_name?: string;
+      }>;
+      const top = results[0];
+      if (!top) {
+        setStopError('No matching place found. Click directly on the map to drop a pin.');
+        return;
+      }
+      const lat = Number(top.lat);
+      const lng = Number(top.lon);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        const shortPlace = top.display_name
+          ? top.display_name.split(',').slice(0, 2).join(', ').trim()
+          : q;
+        setDraftPin({ lat, lng });
+        setPinnedPlaceLabel(shortPlace);
+        setStopName((prev) => (prev.trim() ? prev : shortPlace));
+      }
+    } catch {
+      setStopError('Search unavailable offline. Click anywhere on the map to drop a pin.');
+    } finally {
+      setSearchingPlace(false);
+    }
   };
 
   const handleAddStop = (event: React.FormEvent<HTMLFormElement>) => {
@@ -200,8 +259,6 @@ export function RoutesStopsSection({
     if (!selectedRoute) return;
 
     const trimmedName = stopName.trim();
-    const parsedLat = Number(latInput);
-    const parsedLng = Number(lngInput);
 
     if (trimmedName.length < 2) {
       setStopError('Enter a stop name (at least 2 characters).');
@@ -211,17 +268,8 @@ export function RoutesStopsSection({
       setStopError('Scheduled time must use 24-hour HH:mm format (e.g., 07:40).');
       return;
     }
-    if (
-      !Number.isFinite(parsedLat) ||
-      !Number.isFinite(parsedLng) ||
-      latInput.trim() === '' ||
-      lngInput.trim() === '' ||
-      parsedLat < -90 ||
-      parsedLat > 90 ||
-      parsedLng < -180 ||
-      parsedLng > 180
-    ) {
-      setStopError('Click the map or enter valid coordinates.');
+    if (!draftPin) {
+      setStopError('Search a place or click directly on the map to drop a stop pin.');
       return;
     }
 
@@ -232,8 +280,8 @@ export function RoutesStopsSection({
       name: trimmedName,
       landmark: landmark.trim() || undefined,
       location: {
-        lat: Number(parsedLat.toFixed(6)),
-        lng: Number(parsedLng.toFixed(6)),
+        lat: Number(draftPin.lat.toFixed(6)),
+        lng: Number(draftPin.lng.toFixed(6)),
       },
       sequence: selectedRoute.stops.length,
       scheduledTime: scheduledTime.trim(),
@@ -255,8 +303,8 @@ export function RoutesStopsSection({
     setStopName('');
     setLandmark('');
     setDraftPin(null);
-    setLatInput('');
-    setLngInput('');
+    setPinnedPlaceLabel('');
+    setPlaceSearchQuery('');
   };
 
   const handleMoveStop = (index: number, direction: -1 | 1) => {
@@ -489,21 +537,53 @@ export function RoutesStopsSection({
             <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
               <div className="mb-4">
                 <h3 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
-                  Map Editor — {selectedRoute.code} {selectedRoute.name}
+                  Interactive Map Pin Picker — {selectedRoute.code} {selectedRoute.name}
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Click anywhere on the map to pick coordinates for a new boarding stop
+                  Search any landmark or click directly on the map to drop a stop pin — no latitude or longitude typing needed
                 </p>
               </div>
 
-              <div className="space-y-5">
+              <div className="space-y-4">
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Search
+                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={placeSearchQuery}
+                      onChange={(e) => setPlaceSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handlePlaceSearch();
+                        }
+                      }}
+                      placeholder="Search landmark, street, or junction (e.g. Gandhipuram, Peelamedu)..."
+                      aria-label="Search place to pin on map"
+                      className="h-11 w-full rounded-2xl border border-slate-200 bg-[#f5f8f7] pl-10 pr-3.5 text-sm font-medium text-slate-950 outline-none focus:border-emerald-600 focus:bg-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handlePlaceSearch()}
+                    disabled={searchingPlace}
+                    className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-slate-950 px-4 text-xs font-bold text-white transition-colors hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <MapPin className="h-3.5 w-3.5 text-[#f2c966]" aria-hidden="true" />
+                    {searchingPlace ? 'Finding...' : 'Pin Place'}
+                  </button>
+                </div>
+
                 <BusLiveMap
                   key={`editor-${selectedRoute.id}`}
                   stops={mapStops}
                   routePath={selectedRoute.polyline}
                   bus={busMarker}
                   userLocation={userLocation}
-                  center={userLocation ?? PSGITECH_CAMPUS}
+                  center={draftPin ?? userLocation ?? PSGITECH_CAMPUS}
                   routeColor={selectedRouteColor}
                   editable={true}
                   onMapClick={handleMapClick}
@@ -584,58 +664,30 @@ export function RoutesStopsSection({
                     />
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label
-                        htmlFor="admin-stop-lat"
-                        className="block text-xs font-bold text-slate-700"
-                      >
-                        Latitude
-                      </label>
-                      <input
-                        id="admin-stop-lat"
-                        type="number"
-                        step="0.000001"
-                        value={latInput}
-                        onChange={(e) => {
-                          setLatInput(e.target.value);
-                          const lat = Number(e.target.value);
-                          const lng = Number(lngInput);
-                          if (Number.isFinite(lat) && Number.isFinite(lng) && lngInput.trim() !== '') {
-                            setDraftPin({ lat, lng });
-                          }
-                        }}
-                        placeholder="11.065500"
-                        className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-950 tabular-eta outline-none focus:border-emerald-600"
-                        required
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="admin-stop-lng"
-                        className="block text-xs font-bold text-slate-700"
-                      >
-                        Longitude
-                      </label>
-                      <input
-                        id="admin-stop-lng"
-                        type="number"
-                        step="0.000001"
-                        value={lngInput}
-                        onChange={(e) => {
-                          setLngInput(e.target.value);
-                          const lat = Number(latInput);
-                          const lng = Number(e.target.value);
-                          if (Number.isFinite(lat) && Number.isFinite(lng) && latInput.trim() !== '') {
-                            setDraftPin({ lat, lng });
-                          }
-                        }}
-                        placeholder="77.092800"
-                        className="mt-1.5 h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-950 tabular-eta outline-none focus:border-emerald-600"
-                        required
-                      />
-                    </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs">
+                    {draftPin ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 font-bold text-emerald-700">
+                          <MapPin className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                          Pinned on map: {pinnedPlaceLabel || 'Selected stop location'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftPin(null);
+                            setPinnedPlaceLabel('');
+                          }}
+                          className="font-bold text-slate-500 hover:text-rose-600"
+                        >
+                          Clear pin
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="flex items-center gap-2 font-semibold text-slate-500">
+                        <MapPin className="h-4 w-4 text-[#6c1d45]" aria-hidden="true" />
+                        Tap anywhere on the map above or use &ldquo;Pin Place&rdquo; to set the stop location.
+                      </p>
+                    )}
                   </div>
 
                   {stopError && (

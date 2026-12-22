@@ -10,6 +10,7 @@ import {
   LogOut,
   MapPin,
   Megaphone,
+  MessageSquare,
   Radio,
   Trash2,
   Users,
@@ -18,8 +19,11 @@ import type {
   Bus,
   BusRoute,
   DriverProfile,
+  GrievancePriority,
+  GrievanceStatus,
   NoticeSeverity,
   StudentBusAllocation,
+  UserRole,
 } from '@bus-track/shared';
 import {
   AppFooter,
@@ -30,6 +34,7 @@ import {
 import { useBusData } from '@/lib/busDataContext';
 import { FleetAssignmentsSection } from './FleetAssignmentsSection';
 import { FleetLiveSection } from './FleetLiveSection';
+import { GrievancesSection } from './GrievancesSection';
 import { NoticesSection } from './NoticesSection';
 import { ReportsSection } from './ReportsSection';
 import { RoutesStopsSection } from './RoutesStopsSection';
@@ -53,17 +58,19 @@ interface AdminTabDef {
 const ADMIN_TABS: AdminTabDef[] = [
   { id: 'fleet', label: 'Fleet Live', shortLabel: 'Fleet', icon: Radio },
   { id: 'routes', label: 'Routes & Stops', shortLabel: 'Routes', icon: MapPin },
-  { id: 'assignments', label: 'Buses & Drivers', shortLabel: 'Buses', icon: Users },
+  { id: 'assignments', label: 'Buses & Crew', shortLabel: 'Buses', icon: Users },
   { id: 'students', label: 'Students & Requests', shortLabel: 'Students', icon: GraduationCap },
+  { id: 'grievances', label: 'Grievances', shortLabel: 'Issues', icon: MessageSquare },
   { id: 'notices', label: 'Notices', shortLabel: 'Notices', icon: Megaphone },
   { id: 'reports', label: 'Reports', shortLabel: 'Reports', icon: BarChart3 },
 ];
 
 const NAV_LINKS = [
-  { href: '/student', label: 'Student Map', active: false },
+  { href: '/student', label: 'Student', active: false },
   { href: '/parent', label: 'Parent', active: false },
   { href: '/driver', label: 'Driver', active: false },
   { href: '/admin', label: 'Admin', active: true },
+  { href: '/management', label: 'Management', active: false },
   { href: '/privacy', label: 'Privacy', active: false },
 ] as const;
 
@@ -92,6 +99,14 @@ export function AdminPortal() {
   const pendingRequestsCount = useMemo(
     () => state.busChangeRequests.filter((r) => r.status === 'pending').length,
     [state.busChangeRequests]
+  );
+
+  const openGrievancesCount = useMemo(
+    () =>
+      state.grievances.filter(
+        (g) => g.status === 'open' || g.status === 'in_progress'
+      ).length,
+    [state.grievances]
   );
 
   const busCodeById = useMemo(() => {
@@ -242,6 +257,47 @@ export function AdminPortal() {
     pushToast({
       title: 'Bus allotted',
       body: `${input.email} allotted to route.`,
+      severity: 'info',
+    });
+  };
+
+  const handleBulkAllocateStudents = (
+    entries: Array<Omit<StudentBusAllocation, 'allocatedAt'>>
+  ) => {
+    store.bulkAllocateStudents(entries);
+    pushToast({
+      title: 'Bulk allocation complete',
+      body: `Allotted ${entries.length} student${entries.length === 1 ? '' : 's'} to route.`,
+      severity: 'info',
+    });
+  };
+
+  const handleUpdateGrievance = (
+    grievanceId: string,
+    patch: {
+      status?: GrievanceStatus;
+      priority?: GrievancePriority;
+      escalated?: boolean;
+      resolutionNote?: string;
+      reviewedBy?: string;
+    }
+  ) => {
+    store.updateGrievance(grievanceId, patch);
+    pushToast({
+      title: 'Grievance updated',
+      body: 'Status and resolution saved.',
+      severity: 'info',
+    });
+  };
+
+  const handleAddGrievanceComment = (
+    grievanceId: string,
+    comment: { authorName: string; authorRole: UserRole; text: string }
+  ) => {
+    store.addGrievanceComment(grievanceId, comment);
+    pushToast({
+      title: 'Reply posted',
+      body: 'Your response is now visible to the submitter.',
       severity: 'info',
     });
   };
@@ -398,9 +454,11 @@ export function AdminPortal() {
               const badgeCount =
                 tab.id === 'students'
                   ? pendingRequestsCount
-                  : tab.id === 'notices'
-                    ? state.notices.length
-                    : 0;
+                  : tab.id === 'grievances'
+                    ? openGrievancesCount
+                    : tab.id === 'notices'
+                      ? state.notices.length
+                      : 0;
 
               return (
                 <button
@@ -491,8 +549,20 @@ export function AdminPortal() {
                 busChangeRequests={state.busChangeRequests}
                 adminIdentity={adminIdentity}
                 onAllocateStudent={handleAllocateStudent}
+                onBulkAllocateStudents={handleBulkAllocateStudents}
                 onRemoveAllocation={handleRemoveAllocation}
                 onReviewRequest={handleReviewRequest}
+              />
+            )}
+
+            {activeTab === 'grievances' && (
+              <GrievancesSection
+                grievances={state.grievances}
+                routes={state.routes}
+                reviewerName={currentUser?.name ?? 'Transport Admin'}
+                reviewerRole="admin"
+                onUpdateGrievance={handleUpdateGrievance}
+                onAddComment={handleAddGrievanceComment}
               />
             )}
 
@@ -527,7 +597,7 @@ export function AdminPortal() {
         aria-label="Mobile admin navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 py-2 backdrop-blur-xl md:hidden"
       >
-        <div className="grid grid-cols-6 gap-1">
+        <div className="grid grid-cols-7 gap-1">
           {ADMIN_TABS.map((tab) => {
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;

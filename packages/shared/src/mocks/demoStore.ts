@@ -24,6 +24,10 @@ import type {
   DelayReport,
   DriverProfile,
   GeoPoint,
+  Grievance,
+  GrievanceCategory,
+  GrievancePriority,
+  GrievanceStatus,
   LocationFix,
   Notice,
   NotificationLogEntry,
@@ -32,6 +36,7 @@ import type {
   StudentBusAllocation,
   Trip,
   UserProfile,
+  UserRole,
 } from '../types/index.js';
 import {
   createSeedAnalytics,
@@ -62,6 +67,7 @@ export interface DemoStoreState {
   analytics: RouteAnalytics[];
   allocations: StudentBusAllocation[];
   busChangeRequests: BusChangeRequest[];
+  grievances: Grievance[];
 }
 
 export type DemoStoreListener = (state: DemoStoreState) => void;
@@ -107,8 +113,52 @@ export interface DemoStore {
   allocateBusToStudent(
     input: Omit<StudentBusAllocation, 'allocatedAt'>
   ): StudentBusAllocation;
+  bulkAllocateStudents(
+    entries: Array<Omit<StudentBusAllocation, 'allocatedAt'>>
+  ): StudentBusAllocation[];
   removeStudentAllocation(email: string): void;
   getStudentAllocation(email: string): StudentBusAllocation | null;
+  upsertStudentProfile(
+    email: string,
+    patch: Partial<
+      Pick<
+        UserProfile,
+        | 'name'
+        | 'phone'
+        | 'rollNumber'
+        | 'department'
+        | 'guardianName'
+        | 'guardianPhone'
+        | 'bloodGroup'
+        | 'address'
+      >
+    >
+  ): UserProfile;
+  submitGrievance(input: {
+    submittedByEmail: string;
+    submittedByName: string;
+    submittedByRole: UserRole;
+    routeId: string | null;
+    busCode: string | null;
+    category: GrievanceCategory;
+    priority: GrievancePriority;
+    subject: string;
+    description: string;
+  }): Grievance;
+  updateGrievance(
+    grievanceId: string,
+    patch: {
+      status?: GrievanceStatus;
+      priority?: GrievancePriority;
+      escalated?: boolean;
+      resolutionNote?: string;
+      reviewedBy?: string;
+    }
+  ): Grievance | null;
+  addGrievanceComment(
+    grievanceId: string,
+    comment: { authorName: string; authorRole: UserRole; text: string }
+  ): Grievance | null;
   submitBusChangeRequest(input: {
     studentEmail: string;
     studentName: string;
@@ -158,6 +208,7 @@ export function createEmptyAppState(nowTs = Date.now()): DemoStoreState {
     analytics: [],
     allocations: [],
     busChangeRequests: [],
+    grievances: [],
   };
 }
 
@@ -176,6 +227,7 @@ export function createInitialDemoState(nowTs = Date.now()): DemoStoreState {
     analytics: createSeedAnalytics(nowTs),
     allocations: [],
     busChangeRequests: [],
+    grievances: [],
   };
 }
 
@@ -218,6 +270,7 @@ function readPersistedState(storageKey: string): DemoStoreState | null {
         ...parsed,
         allocations: Array.isArray(parsed.allocations) ? parsed.allocations : [],
         busChangeRequests: Array.isArray(parsed.busChangeRequests) ? parsed.busChangeRequests : [],
+        grievances: Array.isArray(parsed.grievances) ? parsed.grievances : [],
       } as DemoStoreState;
     }
     return null;
@@ -1020,6 +1073,199 @@ export function createDemoStore(
         allocations: nextAllocations,
       });
       return record;
+    },
+
+    bulkAllocateStudents(
+      entries: Array<Omit<StudentBusAllocation, 'allocatedAt'>>
+    ): StudentBusAllocation[] {
+      const nowTs = Date.now();
+      const byEmail = new Map<string, StudentBusAllocation>();
+      for (const existing of state.allocations) {
+        byEmail.set(existing.email.toLowerCase(), existing);
+      }
+      const added: StudentBusAllocation[] = [];
+      for (const input of entries) {
+        const normalizedEmail = input.email.trim().toLowerCase();
+        const record: StudentBusAllocation = {
+          ...input,
+          email: normalizedEmail,
+          allocatedAt: nowTs,
+        };
+        byEmail.set(normalizedEmail, record);
+        added.push(record);
+      }
+      commit({
+        ...state,
+        allocations: Array.from(byEmail.values()),
+      });
+      return added;
+    },
+
+    upsertStudentProfile(
+      email: string,
+      patch: Partial<
+        Pick<
+          UserProfile,
+          | 'name'
+          | 'phone'
+          | 'rollNumber'
+          | 'department'
+          | 'guardianName'
+          | 'guardianPhone'
+          | 'bloodGroup'
+          | 'address'
+        >
+      >
+    ): UserProfile {
+      const normalizedEmail = email.trim().toLowerCase();
+      const existing = state.users.find(
+        (u) => u.email?.toLowerCase() === normalizedEmail
+      );
+      const alloc = state.allocations.find(
+        (a) => a.email.toLowerCase() === normalizedEmail
+      );
+      const updated: UserProfile = existing
+        ? {
+            ...existing,
+            ...patch,
+          }
+        : {
+            uid: `uid-${normalizedEmail.replace(/[^a-z0-9]/g, '-')}`,
+            role: 'student',
+            name: patch.name || alloc?.studentName || normalizedEmail.split('@')[0] || 'Student',
+            email: normalizedEmail,
+            phone: patch.phone,
+            rollNumber: patch.rollNumber,
+            department: patch.department,
+            guardianName: patch.guardianName,
+            guardianPhone: patch.guardianPhone,
+            bloodGroup: patch.bloodGroup,
+            address: patch.address,
+            routeId: alloc?.routeId ?? null,
+            stopId: alloc?.stopId ?? null,
+            notifications: {
+              enabled: true,
+              tripStarted: true,
+              approaching10m: true,
+              delayOver10m: true,
+              routeChange: true,
+              reachedCollege: true,
+              leadMinutes: 10,
+            },
+            locale: 'en',
+            createdAt: Date.now(),
+          };
+      const nextUsers = existing
+        ? state.users.map((u) =>
+            u.email?.toLowerCase() === normalizedEmail ? updated : u
+          )
+        : [...state.users, updated];
+      commit({
+        ...state,
+        users: nextUsers,
+      });
+      return updated;
+    },
+
+    submitGrievance(input: {
+      submittedByEmail: string;
+      submittedByName: string;
+      submittedByRole: UserRole;
+      routeId: string | null;
+      busCode: string | null;
+      category: GrievanceCategory;
+      priority: GrievancePriority;
+      subject: string;
+      description: string;
+    }): Grievance {
+      const nowTs = Date.now();
+      const seq = state.grievances.length + 1;
+      const year = new Date(nowTs).getFullYear();
+      const record: Grievance = {
+        id: createId('grv'),
+        ticketNo: `GRV-${year}-${String(seq).padStart(3, '0')}`,
+        submittedByEmail: input.submittedByEmail.trim().toLowerCase(),
+        submittedByName: input.submittedByName.trim(),
+        submittedByRole: input.submittedByRole,
+        routeId: input.routeId,
+        busCode: input.busCode,
+        category: input.category,
+        priority: input.priority,
+        status: 'open',
+        subject: input.subject.trim(),
+        description: input.description.trim(),
+        escalated: input.priority === 'urgent',
+        resolutionNote: '',
+        reviewedBy: null,
+        comments: [],
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      };
+      commit({
+        ...state,
+        grievances: [record, ...state.grievances],
+      });
+      return record;
+    },
+
+    updateGrievance(
+      grievanceId: string,
+      patch: {
+        status?: GrievanceStatus;
+        priority?: GrievancePriority;
+        escalated?: boolean;
+        resolutionNote?: string;
+        reviewedBy?: string;
+      }
+    ): Grievance | null {
+      const target = state.grievances.find((g) => g.id === grievanceId);
+      if (!target) return null;
+      const updated: Grievance = {
+        ...target,
+        ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.priority ? { priority: patch.priority } : {}),
+        ...(typeof patch.escalated === 'boolean' ? { escalated: patch.escalated } : {}),
+        ...(patch.resolutionNote !== undefined ? { resolutionNote: patch.resolutionNote } : {}),
+        ...(patch.reviewedBy !== undefined ? { reviewedBy: patch.reviewedBy } : {}),
+        updatedAt: Date.now(),
+      };
+      commit({
+        ...state,
+        grievances: state.grievances.map((g) =>
+          g.id === grievanceId ? updated : g
+        ),
+      });
+      return updated;
+    },
+
+    addGrievanceComment(
+      grievanceId: string,
+      comment: { authorName: string; authorRole: UserRole; text: string }
+    ): Grievance | null {
+      const target = state.grievances.find((g) => g.id === grievanceId);
+      if (!target) return null;
+      const nowTs = Date.now();
+      const updated: Grievance = {
+        ...target,
+        comments: [
+          ...target.comments,
+          {
+            id: createId('cmt'),
+            authorName: comment.authorName,
+            authorRole: comment.authorRole,
+            text: comment.text.trim(),
+            createdAt: nowTs,
+          },
+        ],
+        updatedAt: nowTs,
+      };
+      commit({
+        ...state,
+        grievances: state.grievances.map((g) =>
+          g.id === grievanceId ? updated : g
+        ),
+      });
+      return updated;
     },
 
     removeStudentAllocation(email: string): void {

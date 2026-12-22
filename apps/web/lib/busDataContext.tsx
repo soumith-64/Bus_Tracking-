@@ -20,6 +20,7 @@ import {
   type DemoStoreState,
   type DriverProfile,
   type GeoPoint,
+  type Grievance,
   type Notice,
   type Trip,
   type UserProfile,
@@ -89,7 +90,7 @@ function readStoredSession(): SessionInfo | null {
       parsed &&
       typeof parsed.email === 'string' &&
       typeof parsed.role === 'string' &&
-      ['student', 'parent', 'driver', 'admin'].includes(parsed.role)
+      ['student', 'parent', 'driver', 'admin', 'management'].includes(parsed.role)
     ) {
       return {
         email: parsed.email,
@@ -175,7 +176,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       unsubs.push(unsubAuth);
 
       const attachCollection = <T,>(
-        colName: 'routes' | 'buses' | 'drivers' | 'trips' | 'notices'
+        colName: 'routes' | 'buses' | 'drivers' | 'trips' | 'notices' | 'grievances'
       ) => {
         const unsubCol = onSnapshot(
           collection(fb.db, colName),
@@ -198,6 +199,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       attachCollection<DriverProfile>('drivers');
       attachCollection<Trip>('trips');
       attachCollection<Notice>('notices');
+      attachCollection<Grievance>('grievances');
     }
 
     setReady(true);
@@ -297,7 +299,18 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
         );
         if (email === 'admin@psgitech.ac.in' || email.startsWith('transport@')) {
           role = 'admin';
-        } else if (matchedDriver || email.startsWith('driver')) {
+        } else if (
+          email === 'management@psgitech.ac.in' ||
+          email.startsWith('principal@') ||
+          email.startsWith('hod@') ||
+          email.startsWith('mgmt')
+        ) {
+          role = 'management';
+        } else if (
+          matchedDriver ||
+          email.startsWith('driver') ||
+          email.startsWith('conductor')
+        ) {
           role = 'driver';
         } else {
           role = 'student';
@@ -321,6 +334,8 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       const email =
         role === 'admin'
           ? 'admin@psgitech.ac.in'
+          : role === 'management'
+          ? 'management@psgitech.ac.in'
           : role === 'driver'
           ? 'driver@psgitech.ac.in'
           : role === 'parent'
