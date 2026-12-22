@@ -672,3 +672,8 @@ export function deriveStudentStatus(
     reachedCollege: false,
   };
 }
+
+export {
+  fetchRoadRoute,
+  type RoadRouteResult,
+} from './osrm.js';

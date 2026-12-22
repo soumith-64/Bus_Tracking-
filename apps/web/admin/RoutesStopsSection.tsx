@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Clock,
   MapPin,
+  Navigation,
   Plus,
   Route as RouteIcon,
   Search,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   computePolylineDistanceKm,
+  fetchRoadRoute,
   PSGITECH_CAMPUS,
   snapToRoute,
   TIME_24H_REGEX,
@@ -42,17 +44,12 @@ const ROUTE_ACCENT_COLORS = ['#059669', '#6c1d45', '#0f172a'] as const;
 function recalculateRouteGeometry(
   route: BusRoute,
   nextStops: RouteStop[],
-  preserveDensePolyline: boolean
+  customPolyline?: GeoPoint[],
+  customTotalDistanceKm?: number
 ): BusRoute {
-  const lastAddedStop =
-    preserveDensePolyline && nextStops.length > route.stops.length
-      ? nextStops[nextStops.length - 1]
-      : undefined;
   const nextPolyline =
-    preserveDensePolyline && route.polyline.length > 0
-      ? lastAddedStop
-        ? [...route.polyline, lastAddedStop.location]
-        : [...route.polyline]
+    customPolyline && customPolyline.length >= 2
+      ? customPolyline
       : nextStops.map((s) => s.location);
 
   const reindexedStops: RouteStop[] = nextStops.map((stop, idx) => {
@@ -72,7 +69,11 @@ function recalculateRouteGeometry(
     stops: reindexedStops,
     polyline: nextPolyline,
     totalDistanceKm:
-      nextPolyline.length >= 2 ? computePolylineDistanceKm(nextPolyline) : 0,
+      typeof customTotalDistanceKm === 'number' && customTotalDistanceKm > 0
+        ? customTotalDistanceKm
+        : nextPolyline.length >= 2
+          ? computePolylineDistanceKm(nextPolyline)
+          : 0,
   };
 }
 
@@ -97,7 +98,11 @@ export function RoutesStopsSection({
   const [draftPin, setDraftPin] = useState<LatLngPoint | null>(null);
   const [pinnedPlaceLabel, setPinnedPlaceLabel] = useState<string>('');
   const [placeSearchQuery, setPlaceSearchQuery] = useState<string>('');
+  const [searchResults, setSearchResults] = useState<
+    Array<{ lat: number; lng: number; label: string; fullName: string }>
+  >([]);
   const [searchingPlace, setSearchingPlace] = useState<boolean>(false);
+  const [snappingRoads, setSnappingRoads] = useState<boolean>(false);
   const [stopName, setStopName] = useState<string>('');
   const [landmark, setLandmark] = useState<string>('');
   const [scheduledTime, setScheduledTime] = useState<string>('07:40');
@@ -214,14 +219,48 @@ export function RoutesStopsSection({
       .catch(() => undefined);
   };
 
+  const saveRouteWithRoadSnap = async (
+    route: BusRoute,
+    nextStops: RouteStop[],
+    summaryMessage: string
+  ) => {
+    // Optimistically save stop order right away
+    const immediateRoute = recalculateRouteGeometry(route, nextStops);
+    onUpsertRoute(immediateRoute, summaryMessage);
+
+    if (nextStops.length < 2) return;
+
+    setSnappingRoads(true);
+    try {
+      const road = await fetchRoadRoute(nextStops.map((s) => s.location));
+      if (road.snappedToRoads && road.polyline.length >= 2) {
+        const roadSnappedRoute = recalculateRouteGeometry(
+          route,
+          nextStops,
+          road.polyline,
+          road.totalDistanceKm
+        );
+        onUpsertRoute(
+          roadSnappedRoute,
+          `Route snapped to real roads (${road.totalDistanceKm.toFixed(1)} km).`
+        );
+      }
+    } finally {
+      setSnappingRoads(false);
+    }
+  };
+
   const handlePlaceSearch = async () => {
     const q = placeSearchQuery.trim();
     if (!q) return;
     setSearchingPlace(true);
     setStopError(null);
+    setSearchResults([]);
     try {
+      // Prioritize Coimbatore / Tamil Nadu results while still allowing any place globally
+      const viewbox = '76.75,11.25,77.25,10.85';
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`
+        `https://nominatim.openstreetmap.org/search?format=json&limit=4&viewbox=${viewbox}&q=${encodeURIComponent(q)}`
       );
       if (!res.ok) {
         setStopError('Could not search places right now. Click directly on the map to pin.');
@@ -232,21 +271,26 @@ export function RoutesStopsSection({
         lon: string;
         display_name?: string;
       }>;
-      const top = results[0];
+      const parsed = results
+        .map((item) => {
+          const lat = Number(item.lat);
+          const lng = Number(item.lon);
+          const fullName = item.display_name || q;
+          const label = fullName.split(',').slice(0, 2).join(', ').trim();
+          return { lat, lng, label, fullName };
+        })
+        .filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lng));
+
+      const top = parsed[0];
       if (!top) {
         setStopError('No matching place found. Click directly on the map to drop a pin.');
         return;
       }
-      const lat = Number(top.lat);
-      const lng = Number(top.lon);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) {
-        const shortPlace = top.display_name
-          ? top.display_name.split(',').slice(0, 2).join(', ').trim()
-          : q;
-        setDraftPin({ lat, lng });
-        setPinnedPlaceLabel(shortPlace);
-        setStopName((prev) => (prev.trim() ? prev : shortPlace));
-      }
+
+      setSearchResults(parsed);
+      setDraftPin({ lat: top.lat, lng: top.lng });
+      setPinnedPlaceLabel(top.label);
+      setStopName(top.label);
     } catch {
       setStopError('Search unavailable offline. Click anywhere on the map to drop a pin.');
     } finally {
@@ -289,14 +333,9 @@ export function RoutesStopsSection({
     };
 
     const nextStops = [...selectedRoute.stops, newStop];
-    const updatedRoute = recalculateRouteGeometry(
+    void saveRouteWithRoadSnap(
       selectedRoute,
       nextStops,
-      true
-    );
-
-    onUpsertRoute(
-      updatedRoute,
       `Added stop "${trimmedName}" to ${selectedRoute.name}.`
     );
 
@@ -305,6 +344,7 @@ export function RoutesStopsSection({
     setDraftPin(null);
     setPinnedPlaceLabel('');
     setPlaceSearchQuery('');
+    setSearchResults([]);
   };
 
   const handleMoveStop = (index: number, direction: -1 | 1) => {
@@ -320,13 +360,9 @@ export function RoutesStopsSection({
     nextStops[index] = swap;
     nextStops[targetIndex] = moving;
 
-    const updatedRoute = recalculateRouteGeometry(
+    void saveRouteWithRoadSnap(
       selectedRoute,
       nextStops,
-      false
-    );
-    onUpsertRoute(
-      updatedRoute,
       `Moved "${moving.name}" to stop #${targetIndex + 1}.`
     );
   };
@@ -334,14 +370,19 @@ export function RoutesStopsSection({
   const handleDeleteStop = (stopId: string, name: string) => {
     if (!selectedRoute) return;
     const nextStops = selectedRoute.stops.filter((s) => s.stopId !== stopId);
-    const updatedRoute = recalculateRouteGeometry(
+    void saveRouteWithRoadSnap(
       selectedRoute,
       nextStops,
-      false
-    );
-    onUpsertRoute(
-      updatedRoute,
       `Removed stop "${name}" from ${selectedRoute.name}.`
+    );
+  };
+
+  const handleManualRoadSnap = () => {
+    if (!selectedRoute || selectedRoute.stops.length < 2) return;
+    void saveRouteWithRoadSnap(
+      selectedRoute,
+      selectedRoute.stops,
+      `Snapping ${selectedRoute.name} to real roads...`
     );
   };
 
@@ -577,6 +618,31 @@ export function RoutesStopsSection({
                   </button>
                 </div>
 
+                {searchResults.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {searchResults.map((item, idx) => (
+                      <button
+                        key={`${item.lat}-${item.lng}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          setDraftPin({ lat: item.lat, lng: item.lng });
+                          setPinnedPlaceLabel(item.label);
+                          setStopName(item.label);
+                        }}
+                        className={`rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition-colors ${
+                          draftPin &&
+                          Math.abs(draftPin.lat - item.lat) < 0.0001 &&
+                          Math.abs(draftPin.lng - item.lng) < 0.0001
+                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                            : 'border-slate-200 bg-[#f5f8f7] text-slate-700 hover:bg-white'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <BusLiveMap
                   key={`editor-${selectedRoute.id}`}
                   stops={mapStops}
@@ -714,10 +780,31 @@ export function RoutesStopsSection({
           {/* Ordered Stops List */}
           <section aria-label="Ordered route stops" className="lg:col-span-5">
             <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="mb-4">
-                <h3 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
-                  Ordered Stops ({selectedRoute.stops.length})
-                </h3>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                    Ordered Stops ({selectedRoute.stops.length})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {snappingRoads
+                      ? 'Calculating road route along streets...'
+                      : selectedRoute.polyline.length > selectedRoute.stops.length + 2
+                        ? `Road route snapped (${selectedRoute.totalDistanceKm.toFixed(1)} km)`
+                        : 'Route snaps automatically to real roads'}
+                  </p>
+                </div>
+
+                {selectedRoute.stops.length >= 2 && (
+                  <button
+                    type="button"
+                    disabled={snappingRoads}
+                    onClick={handleManualRoadSnap}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
+                    {snappingRoads ? 'Snapping...' : 'Snap to Roads'}
+                  </button>
+                )}
               </div>
 
               {selectedRoute.stops.length === 0 ? (

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
 import clsx from 'clsx';
 import type * as MapLibreNS from 'maplibre-gl';
+import { fetchRoadRoute } from '@bus-track/shared';
 import { BusRoadLoader } from '../animations/BusRoadLoader';
 import type { BusMarkerState, LatLngPoint, MapStopPoint } from '../types';
 
@@ -197,6 +198,7 @@ export function BusLiveMap({
 
   const [isReady, setIsReady] = useState(false);
   const [styleLoaded, setStyleLoaded] = useState(false);
+  const [snappedRoadPath, setSnappedRoadPath] = useState<LatLngPoint[] | null>(null);
 
   onStopClickRef.current = onStopClick;
   onMapClickRef.current = onMapClick;
@@ -378,16 +380,48 @@ export function BusLiveMap({
     };
   }, [editable, isReady]);
 
+  // Auto-snap straight-line stop lists to real OpenStreetMap roads via free OSRM
+  useEffect(() => {
+    let cancelled = false;
+    // If we already have a dense road polyline (more points than stops + 2), use it directly
+    if (routePath && routePath.length > stops.length + 2) {
+      setSnappedRoadPath(null);
+      return;
+    }
+    if (stops.length < 2) {
+      setSnappedRoadPath(null);
+      return;
+    }
+    const waypoints = stops.map((s) => ({ lat: s.lat, lng: s.lng }));
+    void fetchRoadRoute(waypoints).then((res) => {
+      if (cancelled) return;
+      if (res.snappedToRoads && res.polyline.length >= 2) {
+        setSnappedRoadPath(res.polyline);
+      } else {
+        setSnappedRoadPath(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [routePath, stops]);
+
   // Update route polyline & stop markers
   useEffect(() => {
     const maplibregl = maplibreglRef.current;
     const map = mapRef.current;
     if (!maplibregl || !map || !isReady) return;
 
-    const fullCoords: [number, number][] =
-      routePath && routePath.length >= 2
-        ? routePath.map((p) => [p.lng, p.lat])
-        : stops.map((s) => [s.lng, s.lat]);
+    const effectivePath =
+      routePath && routePath.length > stops.length + 2
+        ? routePath
+        : snappedRoadPath && snappedRoadPath.length >= 2
+          ? snappedRoadPath
+          : routePath && routePath.length >= 2
+            ? routePath
+            : stops;
+
+    const fullCoords: [number, number][] = effectivePath.map((p) => [p.lng, p.lat]);
 
     if (styleLoaded) {
       ensureRouteLayers(map, routeColor);
@@ -462,7 +496,7 @@ export function BusLiveMap({
       });
       hasFitBoundsRef.current = true;
     }
-  }, [stops, routePath, routeColor, selectedStopId, userStopId, isReady, styleLoaded, ensureRouteLayers]);
+  }, [stops, routePath, snappedRoadPath, routeColor, selectedStopId, userStopId, isReady, styleLoaded, ensureRouteLayers]);
 
   // Update covered path GeoJSON independently without recreating markers
   useEffect(() => {
@@ -491,7 +525,7 @@ export function BusLiveMap({
     }
   }, [coveredPath, stops, bus, styleLoaded]);
 
-  // Render optional Admin draft stop pin
+  // Render optional Admin draft stop pin (draggable + smoothly fly map to searched/pinned spot)
   useEffect(() => {
     const maplibregl = maplibreglRef.current;
     const map = mapRef.current;
@@ -504,16 +538,38 @@ export function BusLiveMap({
     }
 
     if (!draftMarkerRef.current) {
-      draftMarkerRef.current = new maplibregl.Marker({
+      const marker = new maplibregl.Marker({
         element: buildDraftPinEl(),
         anchor: 'center',
+        draggable: editable,
       })
         .setLngLat([draftPin.lng, draftPin.lat])
         .addTo(map);
+
+      if (editable) {
+        marker.on('dragend', () => {
+          const lngLat = marker.getLngLat();
+          onMapClickRef.current?.({
+            lat: Number(lngLat.lat.toFixed(6)),
+            lng: Number(lngLat.lng.toFixed(6)),
+          });
+        });
+      }
+      draftMarkerRef.current = marker;
     } else {
       draftMarkerRef.current.setLngLat([draftPin.lng, draftPin.lat]);
     }
-  }, [draftPin, isReady]);
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    map.flyTo({
+      center: [draftPin.lng, draftPin.lat],
+      zoom: Math.max(map.getZoom(), 15),
+      duration: reducedMotion ? 0 : 700,
+    });
+  }, [draftPin, editable, isReady]);
 
   // Smoothly interpolate primary WOwBus marker via requestAnimationFrame
   useEffect(() => {
