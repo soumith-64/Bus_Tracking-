@@ -55,6 +55,7 @@ import {
   isDemoModeEnabled,
   isReturningEmailLink,
   sendCollegeSignInLink,
+  signInCollegeWithPassword,
 } from './firebase';
 import {
   allocationDocId,
@@ -97,6 +98,11 @@ export interface BusDataContextValue {
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   completeEmailLink: (
     emailOverride?: string
+  ) => Promise<{ ok: true; role: UserRole } | { ok: false; error: string }>;
+  signInWithPassword: (
+    email: string,
+    password: string,
+    rememberMe: boolean
   ) => Promise<{ ok: true; role: UserRole } | { ok: false; error: string }>;
   signInWithCollegeEmail: (
     email: string,
@@ -696,6 +702,54 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
     [hydrateFirebaseUser]
   );
 
+  const signInWithPassword = useCallback(
+    async (
+      rawEmail: string,
+      password: string,
+      rememberMe: boolean
+    ): Promise<{ ok: true; role: UserRole } | { ok: false; error: string }> => {
+      const email = rawEmail.trim().toLowerCase();
+      if (!isPsgCollegeEmail(email)) {
+        return {
+          ok: false,
+          error: 'Only @psgitech.ac.in college email addresses are allowed.',
+        };
+      }
+      setAuthLoading(true);
+      try {
+        const cred = await signInCollegeWithPassword(email, password, rememberMe);
+        const info = await hydrateFirebaseUser(cred.user);
+        if (!info) {
+          return {
+            ok: false,
+            error: 'Only @psgitech.ac.in college email addresses are allowed.',
+          };
+        }
+        return { ok: true, role: info.role };
+      } catch (err: unknown) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: string }).code)
+            : '';
+        if (
+          code === 'auth/invalid-credential' ||
+          code === 'auth/wrong-password' ||
+          code === 'auth/user-not-found'
+        ) {
+          return { ok: false, error: 'Incorrect email or password.' };
+        }
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Unable to sign in with password.',
+        };
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [hydrateFirebaseUser]
+  );
+
   const signInWithCollegeEmail = useCallback(
     (
       rawEmail: string,
@@ -853,6 +907,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       refreshUserLocation,
       sendEmailLink,
       completeEmailLink,
+      signInWithPassword,
       signInWithCollegeEmail,
       signInAsRole,
       signInWithGoogle,
@@ -876,6 +931,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       refreshUserLocation,
       sendEmailLink,
       completeEmailLink,
+      signInWithPassword,
       signInWithCollegeEmail,
       signInAsRole,
       signInWithGoogle,

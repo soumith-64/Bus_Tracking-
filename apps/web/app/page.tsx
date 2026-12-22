@@ -7,6 +7,7 @@ import {
   ArrowRight,
   CheckCircle2,
   KeyRound,
+  Lock,
   Mail,
   RefreshCw,
   ShieldCheck,
@@ -26,6 +27,7 @@ export default function HomePage() {
     store,
     sendEmailLink,
     completeEmailLink,
+    signInWithPassword,
     signInWithCollegeEmail,
     signInWithGoogle,
     signInAsRole,
@@ -33,6 +35,8 @@ export default function HomePage() {
 
   const [mode, setMode] = useState<'college' | 'parent'>('college');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [usePasswordLogin, setUsePasswordLogin] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [linkSentTo, setLinkSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +67,17 @@ export default function HomePage() {
     // Completing a Firebase email sign-in link opened on another device
     if (firebaseConnected && needsEmailLinkConfirmation) {
       const res = await completeEmailLink(email);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      routeForRole(res.role);
+      return;
+    }
+
+    // Live Firebase Email + Password Auth (Admin / Management / Driver staff accounts)
+    if (firebaseConnected && usePasswordLogin) {
+      const res = await signInWithPassword(email, password, rememberMe);
       if (!res.ok) {
         setError(res.error);
         return;
@@ -286,7 +301,16 @@ export default function HomePage() {
                         autoComplete="email"
                         value={email}
                         onChange={(e) => {
-                          setEmail(e.target.value);
+                          const nextVal = e.target.value;
+                          setEmail(nextVal);
+                          if (
+                            firebaseConnected &&
+                            /^(admin|transport|management|principal|driver|conductor)/i.test(
+                              nextVal.trim()
+                            )
+                          ) {
+                            setUsePasswordLogin(true);
+                          }
                           if (error) setError(null);
                         }}
                         placeholder="rollno@psgitech.ac.in"
@@ -296,16 +320,52 @@ export default function HomePage() {
                     </span>
                   </label>
 
-                  <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={rememberMe}
-                      onChange={(e) => setRememberMe(e.target.checked)}
-                      data-testid="remember-me-checkbox"
-                      className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
-                    />
-                    Remember me
-                  </label>
+                  {firebaseConnected && usePasswordLogin && (
+                    <label className="block text-sm font-bold text-slate-900">
+                      Password
+                      <span className="mt-2 flex h-[52px] items-center gap-3 rounded-2xl border border-slate-200 px-4 focus-within:border-emerald-500">
+                        <Lock size={18} className="text-slate-400" aria-hidden="true" />
+                        <input
+                          type="password"
+                          required
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => {
+                            setPassword(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          placeholder="Enter staff / admin password"
+                          data-testid="college-password-input"
+                          className="h-full flex-1 bg-transparent text-sm outline-none"
+                        />
+                      </span>
+                    </label>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        data-testid="remember-me-checkbox"
+                        className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                      />
+                      Remember me
+                    </label>
+                    {firebaseConnected && !needsEmailLinkConfirmation && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUsePasswordLogin((v) => !v);
+                          setError(null);
+                        }}
+                        className="text-xs font-bold text-[#6c1d45] hover:underline"
+                      >
+                        {usePasswordLogin ? 'Use email link instead' : 'Staff password login'}
+                      </button>
+                    )}
+                  </div>
 
                   {error && (
                     <p
@@ -323,11 +383,15 @@ export default function HomePage() {
                     className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-sm font-bold text-white shadow-lg shadow-emerald-700/20 transition-colors hover:bg-emerald-700 disabled:opacity-60"
                   >
                     {authLoading
-                      ? 'Sending sign-in link...'
+                      ? usePasswordLogin
+                        ? 'Signing in...'
+                        : 'Sending sign-in link...'
                       : firebaseConnected
                       ? needsEmailLinkConfirmation
                         ? 'Confirm & Sign In'
-                        : 'Send Email Sign-In Link'
+                        : usePasswordLogin
+                          ? 'Sign In'
+                          : 'Send Email Sign-In Link'
                       : 'Continue'}
                     <ArrowRight size={17} aria-hidden="true" />
                   </button>
@@ -337,6 +401,7 @@ export default function HomePage() {
                       type="button"
                       onClick={() => {
                         setEmail('admin@psgitech.ac.in');
+                        if (firebaseConnected) setUsePasswordLogin(true);
                         setError(null);
                       }}
                       className="hover:text-[#6c1d45]"
@@ -347,6 +412,7 @@ export default function HomePage() {
                       type="button"
                       onClick={() => {
                         setEmail('management@psgitech.ac.in');
+                        if (firebaseConnected) setUsePasswordLogin(true);
                         setError(null);
                       }}
                       className="hover:text-[#6c1d45]"
@@ -357,6 +423,7 @@ export default function HomePage() {
                       type="button"
                       onClick={() => {
                         setEmail('driver1@psgitech.ac.in');
+                        if (firebaseConnected) setUsePasswordLogin(true);
                         setError(null);
                       }}
                       className="hover:text-[#6c1d45]"
@@ -367,6 +434,7 @@ export default function HomePage() {
                       type="button"
                       onClick={() => {
                         setEmail('conductor1@psgitech.ac.in');
+                        if (firebaseConnected) setUsePasswordLogin(true);
                         setError(null);
                       }}
                       className="hover:text-[#6c1d45]"

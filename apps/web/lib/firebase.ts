@@ -10,6 +10,7 @@ import {
   isSignInWithEmailLink,
   sendSignInLinkToEmail,
   setPersistence,
+  signInWithEmailAndPassword,
   signInWithEmailLink,
   type Auth,
   type UserCredential,
@@ -86,6 +87,29 @@ export function getFirebaseClient(): FirebaseBundle | null {
 
   cachedBundle = { app, auth, db, googleProvider };
   return cachedBundle;
+}
+
+export async function signInCollegeWithPassword(
+  rawEmail: string,
+  password: string,
+  rememberMe: boolean
+): Promise<UserCredential> {
+  const email = rawEmail.trim().toLowerCase();
+  if (!isPsgCollegeEmail(email)) {
+    throw new Error('Only @psgitech.ac.in college email addresses are allowed.');
+  }
+  if (!password) {
+    throw new Error('Please enter your password.');
+  }
+  const bundle = getFirebaseClient();
+  if (!bundle) {
+    throw new Error('Firebase Auth is not configured.');
+  }
+  await setPersistence(
+    bundle.auth,
+    rememberMe ? browserLocalPersistence : browserSessionPersistence
+  );
+  return signInWithEmailAndPassword(bundle.auth, email, password);
 }
 
 export async function sendCollegeSignInLink(
