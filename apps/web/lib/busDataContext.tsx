@@ -43,7 +43,7 @@ import {
   fetchHostingerDbState,
   sendHostingerMutation,
 } from './hostingerDbSync';
-import { CornerNotificationTicker } from '@/components/CornerNotificationTicker';
+import { X } from 'lucide-react';
 
 export interface ToastItem {
   id: string;
@@ -823,16 +823,30 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="pointer-events-none fixed right-3 top-20 z-50 flex flex-col items-end gap-1.5 sm:right-5"
+          className="pointer-events-none fixed bottom-4 right-3 z-50 flex flex-col items-end gap-1.5 sm:right-5"
         >
           {toasts.map((toast) => (
-            <CornerNotificationTicker
+            <div
               key={toast.id}
-              title={toast.title}
-              message={toast.body}
-              severity={toast.severity}
-              onDismiss={() => dismissToast(toast.id)}
-            />
+              className="pointer-events-auto flex max-w-[290px] items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/95 px-3 py-2 text-xs text-white shadow-lg"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-bold text-white">{toast.title}</p>
+                {toast.body && (
+                  <p className="truncate text-[11px] text-slate-300">
+                    {toast.body}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Dismiss message"
+                className="grid h-5 w-5 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </div>
           ))}
         </div>
       )}

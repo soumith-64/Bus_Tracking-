@@ -43,19 +43,20 @@
   }
 }
 
-/* WOwBus / PSGiTech Figma Make UI primitives */
-.icon-button {
-  display: grid;
-  width: 44px;
-  height: 44px;
-  place-items: center;
-  border-radius: 14px;
-  color: #0f172a;
-  transition: transform 160ms ease, background-color 160ms ease;
-}
+@layer components {
+  .icon-button {
+    display: grid;
+    width: 36px;
+    height: 36px;
+    place-items: center;
+    border-radius: 12px;
+    color: #0f172a;
+    transition: transform 160ms ease, background-color 160ms ease;
+  }
 
-.icon-button:hover {
-  transform: translateY(-1px);
+  .icon-button:hover {
+    transform: translateY(-1px);
+  }
 }
 
 .map-shade {
@@ -115,44 +116,6 @@
   }
 }
 
-@keyframes ticker-marquee {
-  0% {
-    transform: translate3d(0%, 0, 0);
-  }
-  100% {
-    transform: translate3d(-50%, 0, 0);
-  }
-}
-
-@keyframes beacon-flash {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.3;
-    transform: scale(0.86);
-  }
-}
-
-.ticker-track {
-  display: inline-flex;
-  width: max-content;
-  will-change: transform;
-  animation: ticker-marquee 14s linear infinite;
-}
-
-.ticker-track:hover,
-.ticker-track:focus-within {
-  animation-play-state: paused;
-}
-
-.beacon-flash {
-  will-change: opacity, transform;
-  animation: beacon-flash 1.05s ease-in-out infinite;
-}
-
 .maplibregl-canvas-container {
   position: relative;
   width: 100%;
@@ -181,9 +144,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .live-dot,
-  .ticker-track,
-  .beacon-flash {
+  .live-dot {
     animation: none !important;
   }
 }

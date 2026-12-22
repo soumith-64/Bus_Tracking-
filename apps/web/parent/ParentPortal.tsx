@@ -11,14 +11,11 @@ import {
   BusFront,
   CheckCircle2,
   Clock,
-  Crosshair,
   Gauge,
   KeyRound,
-  Languages,
   LogOut,
   Map as MapIcon,
   MapPin,
-  Navigation,
   Route,
   ShieldCheck,
   User,
@@ -31,7 +28,6 @@ import {
   BusLiveMap,
   BusRoadLoader,
   EmptyGateState,
-  InstallAppButton,
   StatusRoadProgress,
   StopTimeline,
   TurnSignalToggle,
@@ -43,7 +39,7 @@ import {
   parentInviteCodeSchema,
 } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
-import { CornerNotificationTicker } from '@/components/CornerNotificationTicker';
+import { NotificationsBellPopover } from '@/components/NotificationsBellPopover';
 import {
   buildBusMarker,
   buildCoveredPath,
@@ -102,7 +98,6 @@ export function ParentPortal() {
     store,
     ready,
     userLocation,
-    refreshUserLocation,
     signInAsRole,
     signOut,
     pushToast,
@@ -113,16 +108,13 @@ export function ParentPortal() {
   const [codeError, setCodeError] = useState<string | null>(null);
   const [linkedCode, setLinkedCode] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ParentSectionId>('status');
-  const [followBus, setFollowBus] = useState(false);
-  const [locale, setLocale] = useState<PortalLocale>('en');
+  const [followBus] = useState(false);
+  const [locale] = useState<PortalLocale>('en');
   const [isOnline, setIsOnline] = useState(true);
   const [pushPermission, setPushPermission] = useState<
     NotificationPermission | 'unsupported'
   >('default');
   const [localReachedAlert, setLocalReachedAlert] = useState(true);
-  const [dismissedBannerTitle, setDismissedBannerTitle] = useState<string | null>(
-    null,
-  );
 
   const prevReachedRef = useRef<boolean | null>(null);
   const prevDelayRef = useRef<number | null>(null);
@@ -317,21 +309,6 @@ export function ParentPortal() {
     signOut();
     router.replace('/');
   }, [signOut, router]);
-
-  const handleLocateMe = useCallback(() => {
-    refreshUserLocation();
-    pushToast({
-      title:
-        locale === 'ta'
-          ? 'உங்கள் இடம் புதுப்பிக்கப்படுகிறது'
-          : 'Updating your location',
-      body:
-        locale === 'ta'
-          ? 'வரைபடத்தில் உங்கள் GPS இடம் காட்டப்படும்.'
-          : 'Centering live GPS marker on the map.',
-      severity: 'info',
-    });
-  }, [refreshUserLocation, pushToast, locale]);
 
   const handleToggleReachedCollege = useCallback(
     (checked: boolean) => {
@@ -532,7 +509,10 @@ export function ParentPortal() {
   const badge = mapTripToBadge(activeTrip, statusSummary);
   const headlineStatus = getHeadlineStatusText(activeTrip, statusSummary);
   const displayEta = resolveDisplayEta(activeTrip, linkedRoute, stopId);
-  const activeBanner = resolveActiveBanner(activeTrip, routeNotices);
+  const activeDelayAlert = resolveActiveBanner(activeTrip, []);
+  const routeNotifications = state.notifications
+    .filter((n) => n.routeId === linkedRoute.id || n.routeId === 'all')
+    .slice(0, 5);
   const timelineStops = buildTimelineStops(linkedRoute, activeTrip, stopId);
   const mapStops = buildMapStops(linkedRoute, activeTrip, stopId);
   const coveredPath = buildCoveredPath(linkedRoute, activeTrip);
@@ -616,14 +596,14 @@ export function ParentPortal() {
             />
 
             {/* Floating Frosted Top Header */}
-            <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pt-3 sm:px-5 sm:pt-4 md:px-7 md:pt-6">
+            <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3 pt-3 sm:px-5 sm:pt-4 md:px-7 md:pt-6">
               <Link
                 href="/"
-                className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-2xl bg-white/95 p-2 pr-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3"
+                className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-xl bg-white/95 px-2.5 py-1.5 shadow-md shadow-slate-900/10 backdrop-blur-xl transition-transform hover:-translate-y-0.5 md:px-3 md:py-2"
               >
-                <span className="flex items-center gap-2 md:hidden">
+                <span className="flex items-center gap-1.5 md:hidden">
                   <Brand compact />
-                  <span className="truncate text-sm font-extrabold tracking-[-0.04em] text-[#6c1d45]">
+                  <span className="truncate text-xs font-extrabold tracking-[-0.03em] text-[#6c1d45]">
                     PSGiTech
                   </span>
                 </span>
@@ -632,83 +612,22 @@ export function ParentPortal() {
                 </span>
               </Link>
 
-              <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
                 {!isOnline && (
                   <span
                     role="status"
-                    className="hidden items-center gap-1.5 rounded-full bg-amber-50/95 px-3 py-2 text-xs font-bold text-amber-800 shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-flex"
+                    className="hidden items-center gap-1 rounded-full bg-amber-50/95 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 shadow-md sm:inline-flex"
                   >
-                    <WifiOff size={14} aria-hidden="true" />
+                    <WifiOff size={13} aria-hidden="true" />
                     <span>Offline</span>
                   </span>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleLocateMe}
-                  aria-label="My location"
-                  title={isTamil ? 'என் இடம்' : 'My location'}
-                  className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${
-                    userLocation
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-white/95 text-slate-900'
-                  }`}
-                >
-                  <Crosshair size={18} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFollowBus((prev) => !prev)}
-                  aria-label={
-                    followBus ? 'Stop following bus' : 'Follow bus on map'
-                  }
-                  title={followBus ? 'Following bus' : 'Follow bus'}
-                  className={`icon-button hidden shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-grid ${
-                    followBus
-                      ? 'bg-[#6c1d45] text-white'
-                      : 'bg-white/95 text-slate-900'
-                  }`}
-                >
-                  <Navigation size={18} aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLocale((prev) => (prev === 'en' ? 'ta' : 'en'))
-                  }
-                  aria-label={
-                    isTamil
-                      ? 'Switch language to English'
-                      : 'Switch language to Tamil'
-                  }
-                  title={isTamil ? 'English' : 'தமிழ்'}
-                  className="icon-button relative hidden bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl md:inline-grid"
-                >
-                  <Languages size={19} aria-hidden="true" />
-                  <span className="absolute -bottom-1 -right-1 rounded-md bg-[#6c1d45] px-1 py-0.5 text-[9px] font-extrabold leading-none text-white">
-                    {isTamil ? 'த' : 'EN'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => scrollToSection('alerts')}
-                  aria-label="Open campus arrival alerts"
-                  title={isTamil ? 'வருகை அறிவிப்பு' : 'Arrival alerts'}
-                  className="icon-button relative bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl"
-                >
-                  <Bell size={19} aria-hidden="true" />
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white"
-                  />
-                </button>
-
-                <InstallAppButton
-                  compact
-                  className="hidden shadow-lg shadow-slate-900/10 sm:inline-flex"
+                <NotificationsBellPopover
+                  notices={routeNotices}
+                  notifications={routeNotifications}
+                  activeDelay={activeDelayAlert}
+                  onOpenSettings={() => scrollToSection('alerts')}
                 />
 
                 <button
@@ -717,38 +636,20 @@ export function ParentPortal() {
                   onClick={handleSignOut}
                   aria-label="Sign out"
                   title={isTamil ? 'வெளியேறு' : 'Sign out'}
-                  className="icon-button bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-xl hover:text-rose-700"
+                  className="grid h-9 w-9 place-items-center rounded-xl bg-white/95 text-slate-900 shadow-md shadow-slate-900/10 backdrop-blur-xl transition-colors hover:bg-white hover:text-rose-700"
                 >
-                  <LogOut size={18} aria-hidden="true" />
+                  <LogOut size={16} aria-hidden="true" />
                 </button>
 
                 <div
                   aria-label="Parent Read-Only View"
                   title={activeLink.studentName}
-                  className="grid h-10 w-10 place-items-center rounded-full bg-[#6c1d45] text-xs font-bold text-white shadow-lg shadow-[#6c1d45]/25"
+                  className="grid h-9 w-9 place-items-center rounded-full bg-[#6c1d45] text-[11px] font-bold text-white shadow-md shadow-[#6c1d45]/25 ring-2 ring-white"
                 >
                   PR
                 </div>
               </div>
             </header>
-
-            {/* Compact Top-Corner Flashing & Moving Notification Ticker */}
-            {activeBanner && dismissedBannerTitle !== activeBanner.title && (
-              <div className="pointer-events-none absolute right-3 top-16 z-20 sm:right-16 sm:top-20">
-                <CornerNotificationTicker
-                  testId="delay-banner"
-                  role="alert"
-                  severity={
-                    activeBanner.severity === 'delayed'
-                      ? 'delay'
-                      : activeBanner.severity
-                  }
-                  title={activeBanner.title}
-                  message={activeBanner.message}
-                  onDismiss={() => setDismissedBannerTitle(activeBanner.title)}
-                />
-              </div>
-            )}
 
             {/* Floating Live Map Pill */}
             <div
@@ -899,6 +800,18 @@ export function ParentPortal() {
                     {badge.label}
                   </span>
                 </div>
+
+                {activeDelayAlert && (
+                  <div
+                    role="alert"
+                    data-testid="delay-banner"
+                    className="relative mt-3 rounded-xl border border-amber-400/30 bg-amber-500/15 px-3 py-2 text-xs text-amber-200"
+                  >
+                    <p className="font-bold text-amber-100">
+                      {activeDelayAlert.title}
+                    </p>
+                  </div>
+                )}
 
                 {/* Huge ETA */}
                 <div className="relative mt-4 flex items-end justify-between gap-4">

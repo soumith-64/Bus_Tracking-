@@ -1293,8 +1293,10 @@ export function BusLiveMap({
       {isReady && styleLoaded && !mapUnavailable && (
         <div
           className={clsx(
-            'absolute right-3 z-20 flex flex-col gap-2 sm:right-4',
-            controlsPosition === 'top-right' ? 'top-20' : 'bottom-16 md:bottom-20',
+            'absolute right-3 z-20 flex flex-col divide-y divide-slate-200/80 overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 shadow-md shadow-slate-900/10 backdrop-blur-md sm:right-4',
+            controlsPosition === 'top-right'
+              ? 'bottom-16 md:bottom-20'
+              : 'bottom-14 md:bottom-18',
           )}
         >
           <button
@@ -1302,18 +1304,18 @@ export function BusLiveMap({
             onClick={handleZoomIn}
             aria-label="Zoom in"
             title="Zoom in"
-            className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
+            className="hidden h-8 w-8 items-center justify-center text-slate-800 transition-colors hover:bg-slate-100 sm:flex"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={handleZoomOut}
             aria-label="Zoom out"
             title="Zoom out"
-            className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
+            className="hidden h-8 w-8 items-center justify-center text-slate-800 transition-colors hover:bg-slate-100 sm:flex"
           >
-            <Minus className="h-4 w-4" aria-hidden="true" />
+            <Minus className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -1329,22 +1331,22 @@ export function BusLiveMap({
                 : 'Street View (tap for Satellite)'
             }
             className={clsx(
-              'flex h-10 w-10 items-center justify-center rounded-[14px] border shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5',
+              'flex h-8 w-8 items-center justify-center transition-colors',
               viewMode === 'satellite'
-                ? 'border-[#6c1d45] bg-[#6c1d45] text-[#f2c966]'
-                : 'border-white/80 bg-white/95 text-slate-900',
+                ? 'bg-[#6c1d45] text-[#f2c966]'
+                : 'text-slate-800 hover:bg-slate-100',
             )}
           >
-            <Layers className="h-4 w-4" aria-hidden="true" />
+            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={handleLocateMe}
             aria-label="Center on my current location"
             title="My current location"
-            className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-emerald-700 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
+            className="flex h-8 w-8 items-center justify-center text-emerald-700 transition-colors hover:bg-slate-100"
           >
-            <Crosshair className="h-4 w-4" aria-hidden="true" />
+            <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           {(bus || stops.length > 0) && (
             <button
@@ -1352,9 +1354,9 @@ export function BusLiveMap({
               onClick={handleRecenter}
               aria-label={bus ? 'Center map on bus' : 'Fit route stops in view'}
               title={bus ? 'Center on bus' : 'Fit route'}
-              className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-[#6c1d45] shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
+              className="flex h-8 w-8 items-center justify-center text-[#6c1d45] transition-colors hover:bg-slate-100"
             >
-              <LocateFixed className="h-4 w-4" aria-hidden="true" />
+              <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
         </div>
