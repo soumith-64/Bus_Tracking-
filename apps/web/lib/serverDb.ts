@@ -44,20 +44,15 @@ function getMysqlPool(): Pool | null {
   if (!isMysqlConfigured()) return null;
   if (mysqlPool) return mysqlPool;
 
-  if (process.env.MYSQL_DATABASE && process.env.MYSQL_USER) {
+  if (process.env.DATABASE_URL) {
+    mysqlPool = mysql.createPool(process.env.DATABASE_URL);
+  } else if (process.env.MYSQL_DATABASE && process.env.MYSQL_USER) {
     mysqlPool = mysql.createPool({
       host: process.env.MYSQL_HOST || '127.0.0.1',
       port: Number(process.env.MYSQL_PORT || '3306'),
       user: process.env.MYSQL_USER,
       password: process.env.MYSQL_PASSWORD || '',
       database: process.env.MYSQL_DATABASE,
-      waitForConnections: true,
-      connectionLimit: 5,
-      queueLimit: 0,
-    });
-  } else if (process.env.DATABASE_URL) {
-    mysqlPool = mysql.createPool({
-      uri: process.env.DATABASE_URL,
       waitForConnections: true,
       connectionLimit: 5,
       queueLimit: 0,
@@ -77,6 +72,7 @@ async function ensureMysqlSchema(pool: Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
   mysqlSchemaReady = true;
+  console.log('[serverDb] Connected to Hostinger MySQL (bus_app_state ready)');
 }
 
 /**
