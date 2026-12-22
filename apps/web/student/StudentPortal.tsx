@@ -1186,6 +1186,7 @@ export function StudentPortal() {
         from: busPos,
         to: myPointerLocation,
         color: '#F2B01E',
+        connectToEndpoint: true,
       };
     }
 
@@ -1196,6 +1197,7 @@ export function StudentPortal() {
       from: busPos,
       to: destinationPoint,
       color: '#10B981',
+      connectToEndpoint: false,
     };
   })();
 

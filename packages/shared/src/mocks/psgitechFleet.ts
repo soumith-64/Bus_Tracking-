@@ -527,12 +527,12 @@ export function createPsgitechInitialState(nowTs = Date.now()): DemoStoreState {
     },
   ];
 
-  // Live active trips positioned along each route so real-time map tracking works immediately
+  // Live active trips positioned directly along each corridor road so real-time map tracking works immediately
   const livePositions: Record<string, { lat: number; lng: number; speedKmh: number; headingDeg: number }> = {
-    'route-r1': { lat: 11.0285, lng: 76.9685, speedKmh: 34, headingDeg: 45 },
-    'route-r2': { lat: 11.1950, lng: 77.0885, speedKmh: 38, headingDeg: 200 },
-    'route-r3': { lat: 11.1580, lng: 77.2240, speedKmh: 42, headingDeg: 240 },
-    'route-r4': { lat: 10.8920, lng: 76.9950, speedKmh: 40, headingDeg: 12 },
+    'route-r1': { lat: 11.0312, lng: 76.9742, speedKmh: 34, headingDeg: 45 },
+    'route-r2': { lat: 11.1782, lng: 77.0815, speedKmh: 38, headingDeg: 200 },
+    'route-r3': { lat: 11.1505, lng: 77.2245, speedKmh: 42, headingDeg: 240 },
+    'route-r4': { lat: 10.9278, lng: 76.9825, speedKmh: 40, headingDeg: 12 },
   };
 
   const trips: Trip[] = routes.map((route) => {

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import type * as MapLibreNS from 'maplibre-gl';
-import { fetchRoadRoute } from '@bus-track/shared';
+import { fetchRoadRoute, haversineDistanceKm } from '@bus-track/shared';
 import { BusRoadLoader } from '../animations/BusRoadLoader';
 import type { BusMarkerState, LatLngPoint, MapStopPoint } from '../types';
 
@@ -20,6 +20,8 @@ export interface HighlightSegmentSpec {
   from: LatLngPoint;
   to: LatLngPoint;
   color: string;
+  /** When true and `to` is off the bus road, draws a clean dashed connector from the route into `to` so there is never a floating gap */
+  connectToEndpoint?: boolean;
 }
 
 export interface BusLiveMapProps {
@@ -59,6 +61,7 @@ const DEFAULT_CENTER: LatLngPoint = { lat: 11.0655, lng: 77.0928 };
 const ROUTE_SOURCE_ID = 'wowbus-route-source';
 const COVERED_SOURCE_ID = 'wowbus-covered-source';
 const HIGHLIGHT_SOURCE_ID = 'wowbus-highlight-source';
+const CONNECTOR_SOURCE_ID = 'wowbus-connector-source';
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
 const SATELLITE_STYLE: MapLibreNS.StyleSpecification = {
@@ -184,12 +187,16 @@ function sliceRouteSegment(
   path: readonly LatLngPoint[],
   from: LatLngPoint,
   to: LatLngPoint,
-): [number, number][] {
+): { coords: [number, number][]; snappedFrom: LatLngPoint; snappedTo: LatLngPoint } {
   if (path.length < 2) {
-    return [
-      [from.lng, from.lat],
-      [to.lng, to.lat],
-    ];
+    return {
+      coords: [
+        [from.lng, from.lat],
+        [to.lng, to.lat],
+      ],
+      snappedFrom: from,
+      snappedTo: to,
+    };
   }
 
   const pA = projectPointOntoPath(from, path);
@@ -210,7 +217,11 @@ function sliceRouteSegment(
   }
 
   coords.push([high.snapped.lng, high.snapped.lat]);
-  return coords;
+  return {
+    coords,
+    snappedFrom: pA.snapped,
+    snappedTo: pB.snapped,
+  };
 }
 
 function buildEndpointMarkerEl(kind: 'start' | 'end', name: string): HTMLDivElement {
@@ -244,13 +255,16 @@ function buildWowBusMarkerEl(
   const wrapper = document.createElement('div');
   wrapper.style.position = 'relative';
   wrapper.style.display = 'flex';
-  wrapper.style.flexDirection = 'column';
   wrapper.style.alignItems = 'center';
+  wrapper.style.justifyContent = 'center';
 
   if (busNumber) {
     const label = document.createElement('span');
     label.textContent = busNumber;
-    label.style.marginBottom = '5px';
+    label.style.position = 'absolute';
+    label.style.bottom = 'calc(100% + 5px)';
+    label.style.left = '50%';
+    label.style.transform = 'translateX(-50%)';
     label.style.padding = '2px 8px';
     label.style.borderRadius = '9999px';
     label.style.background = '#020617';
@@ -502,6 +516,40 @@ export function BusLiveMap({
           'line-color': '#F2B01E',
           'line-width': 6,
           'line-opacity': 1,
+        },
+      });
+    }
+
+    if (!map.getSource(CONNECTOR_SOURCE_ID)) {
+      map.addSource(CONNECTOR_SOURCE_ID, {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: [] },
+        },
+      });
+      map.addLayer({
+        id: 'wowbus-connector-casing',
+        type: 'line',
+        source: CONNECTOR_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#0f172a',
+          'line-width': 7,
+          'line-opacity': 0.7,
+        },
+      });
+      map.addLayer({
+        id: 'wowbus-connector-line',
+        type: 'line',
+        source: CONNECTOR_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#F2B01E',
+          'line-width': 4,
+          'line-dasharray': [2, 2],
+          'line-opacity': 0.95,
         },
       });
     }
@@ -802,16 +850,23 @@ export function BusLiveMap({
   }, [coveredPath, stops, bus, highlightSegment, minimalEndpointsOnly, styleLoaded, styleRevision]);
 
   // Dynamic boarding-aware highlight segment strictly along the single road route
+  // + seamless connector to the user's current location dot so there is NEVER a floating gap
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded) return;
     ensureRouteLayers(map, routeColor);
 
     const src = map.getSource(HIGHLIGHT_SOURCE_ID) as MapLibreNS.GeoJSONSource | undefined;
+    const connSrc = map.getSource(CONNECTOR_SOURCE_ID) as MapLibreNS.GeoJSONSource | undefined;
     if (!src) return;
 
     if (!highlightSegment) {
       src.setData({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'LineString', coordinates: [] },
+      });
+      connSrc?.setData({
         type: 'Feature',
         properties: {},
         geometry: { type: 'LineString', coordinates: [] },
@@ -828,7 +883,7 @@ export function BusLiveMap({
             ? routePath
             : stops;
 
-    const segmentCoords = sliceRouteSegment(
+    const sliced = sliceRouteSegment(
       effectivePath,
       highlightSegment.from,
       highlightSegment.to,
@@ -837,13 +892,35 @@ export function BusLiveMap({
     if (map.getLayer('wowbus-highlight-line')) {
       map.setPaintProperty('wowbus-highlight-line', 'line-color', highlightSegment.color);
     }
+    if (map.getLayer('wowbus-connector-line')) {
+      map.setPaintProperty('wowbus-connector-line', 'line-color', highlightSegment.color);
+    }
 
     src.setData({
       type: 'Feature',
       properties: {},
       geometry: {
         type: 'LineString',
-        coordinates: segmentCoords.length >= 2 ? segmentCoords : [],
+        coordinates: sliced.coords.length >= 2 ? sliced.coords : [],
+      },
+    });
+
+    // If destination (e.g. student's live GPS dot) is > 30m off the main road, connect the
+    // nearest point on the bus route cleanly right into the center of the dot (zero gap!)
+    const offRoadDistKm = haversineDistanceKm(sliced.snappedTo, highlightSegment.to);
+    const shouldConnect = Boolean(highlightSegment.connectToEndpoint) && offRoadDistKm > 0.03;
+
+    connSrc?.setData({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'LineString',
+        coordinates: shouldConnect
+          ? [
+              [sliced.snappedTo.lng, sliced.snappedTo.lat],
+              [highlightSegment.to.lng, highlightSegment.to.lat],
+            ]
+          : [],
       },
     });
   }, [
@@ -903,7 +980,8 @@ export function BusLiveMap({
     });
   }, [draftPin, editable, isReady]);
 
-  // Smoothly interpolate primary WOwBus marker via requestAnimationFrame
+  // Smoothly interpolate primary WOwBus marker via requestAnimationFrame,
+  // snapped directly onto the road-snapped route line so the bus NEVER floats outside the road
   useEffect(() => {
     const maplibregl = maplibreglRef.current;
     const map = mapRef.current;
@@ -921,8 +999,27 @@ export function BusLiveMap({
       return;
     }
 
-    const targetLat = bus.lat;
-    const targetLng = bus.lng;
+    const effectivePath =
+      routePath && routePath.length > stops.length + 2
+        ? routePath
+        : snappedRoadPath && snappedRoadPath.length >= 2
+          ? snappedRoadPath
+          : routePath && routePath.length >= 2
+            ? routePath
+            : stops;
+
+    let targetLat = bus.lat;
+    let targetLng = bus.lng;
+    if (effectivePath.length >= 2) {
+      const projected = projectPointOntoPath({ lat: bus.lat, lng: bus.lng }, effectivePath);
+      const distKm = haversineDistanceKm({ lat: bus.lat, lng: bus.lng }, projected.snapped);
+      // Lock bus marker cleanly onto the road line whenever within 2.5 km of the route corridor
+      if (distKm <= 2.5) {
+        targetLat = projected.snapped.lat;
+        targetLng = projected.snapped.lng;
+      }
+    }
+
     const isLive = bus.isLive !== false;
     const reducedMotion =
       typeof window !== 'undefined' &&
@@ -937,7 +1034,7 @@ export function BusLiveMap({
     if (!primaryBusMarkerRef.current || metaChanged) {
       primaryBusMarkerRef.current?.remove();
       const el = buildWowBusMarkerEl(routeColor, isLive, bus.busNumber);
-      primaryBusMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+      primaryBusMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'center' })
         .setLngLat([targetLng, targetLat])
         .addTo(map);
       currentBusPosRef.current = { lat: targetLat, lng: targetLng };
@@ -995,7 +1092,7 @@ export function BusLiveMap({
     if (followBus) {
       map.easeTo({ center: [targetLng, targetLat], duration: 550 });
     }
-  }, [bus, routeColor, followBus, isReady]);
+  }, [bus, routePath, snappedRoadPath, stops, routeColor, followBus, isReady]);
 
   // Render optional multi-bus markers (for Admin Fleet Overview)
   useEffect(() => {
@@ -1010,7 +1107,7 @@ export function BusLiveMap({
     buses.forEach((item, idx) => {
       const color = idx === 0 ? '#059669' : idx === 1 ? '#6c1d45' : '#0f172a';
       const el = buildWowBusMarkerEl(color, item.isLive !== false, item.busNumber);
-      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
         .setLngLat([item.lng, item.lat])
         .addTo(map);
       extraBusMarkersRef.current.push(marker);
