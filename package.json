@@ -20,7 +20,7 @@
     "build": "npm run build --workspace=packages/shared && npm run build --workspace=packages/ui && npm run build --workspace=apps/web && node scripts/package-hostinger.mjs && npm run build --workspace=functions",
     "build:hostinger": "npm run build --workspace=packages/shared && npm run build --workspace=packages/ui && npm run build --workspace=apps/web && node scripts/package-hostinger.mjs",
     "lint": "npm run lint --workspace=apps/web && npm run lint --workspace=functions",
-    "typecheck": "npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=packages/ui && npm run typecheck --workspace=apps/web && npm run typecheck --workspace=functions",
+    "typecheck": "npm run build --workspace=packages/shared && npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=packages/ui && npm run typecheck --workspace=apps/web && npm run typecheck --workspace=functions",
     "design-audit": "node scripts/design-audit.mjs",
     "test:unit": "vitest run",
     "test:rules": "npm run test:rules --workspace=functions",

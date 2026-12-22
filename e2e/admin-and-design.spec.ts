@@ -69,7 +69,7 @@ test.describe('Admin Real Data, Privacy & PWA Audit', () => {
     }
 
     const errors = attachErrorListeners(page);
-    for (const route of ['/', '/parent', '/driver', '/admin', '/privacy']) {
+    for (const route of ['/', '/parent', '/driver', '/admin', '/management', '/privacy']) {
       errors.reset();
       await page.goto(route, { waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(400);
