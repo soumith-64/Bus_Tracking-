@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
 import {
   createDemoStore,
   createEmptyAppState,
@@ -23,16 +24,64 @@ import {
 } from '@bus-track/shared';
 
 const DB_FILENAME = 'psgitech-bus-db.json';
+const MYSQL_STATE_ROW_ID = 'psgitech-main';
 
 let cachedDbPath: string | null = null;
-let cachedState: DemoStoreState | null = null;
-let cachedMtimeMs = -1;
+let cachedFileState: DemoStoreState | null = null;
+let cachedFileMtimeMs = -1;
+
+let mysqlPool: Pool | null = null;
+let mysqlSchemaReady = false;
+
+export function isMysqlConfigured(): boolean {
+  return Boolean(
+    process.env.DATABASE_URL ||
+      (process.env.MYSQL_DATABASE && process.env.MYSQL_USER)
+  );
+}
+
+function getMysqlPool(): Pool | null {
+  if (!isMysqlConfigured()) return null;
+  if (mysqlPool) return mysqlPool;
+
+  if (process.env.MYSQL_DATABASE && process.env.MYSQL_USER) {
+    mysqlPool = mysql.createPool({
+      host: process.env.MYSQL_HOST || '127.0.0.1',
+      port: Number(process.env.MYSQL_PORT || '3306'),
+      user: process.env.MYSQL_USER,
+      password: process.env.MYSQL_PASSWORD || '',
+      database: process.env.MYSQL_DATABASE,
+      waitForConnections: true,
+      connectionLimit: 5,
+      queueLimit: 0,
+    });
+  } else if (process.env.DATABASE_URL) {
+    mysqlPool = mysql.createPool({
+      uri: process.env.DATABASE_URL,
+      waitForConnections: true,
+      connectionLimit: 5,
+      queueLimit: 0,
+    });
+  }
+
+  return mysqlPool;
+}
+
+async function ensureMysqlSchema(pool: Pool): Promise<void> {
+  if (mysqlSchemaReady) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS bus_app_state (
+      id VARCHAR(64) PRIMARY KEY,
+      state_json LONGTEXT NOT NULL,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  mysqlSchemaReady = true;
+}
 
 /**
- * Resolves a persistent writable file path for the Hostinger server DB.
- * On Hostinger (`.../domains/<domain>/hbuilds/current/nodejs/...`), writes to
- * `.../domains/<domain>/bus-data/psgitech-bus-db.json` so data survives reloads,
- * restarts, and GitHub redeployments.
+ * Fallback persistent writable file path when MySQL env vars are not configured
+ * (e.g. local dev / GitHub CI).
  */
 export function resolveDbFilePath(): string {
   if (cachedDbPath) return cachedDbPath;
@@ -94,31 +143,31 @@ function normalizeLoadedState(raw: Partial<DemoStoreState> | null): DemoStoreSta
   };
 }
 
-export function getServerDbState(): DemoStoreState {
+function getFileDbState(): DemoStoreState {
   const filePath = resolveDbFilePath();
 
   try {
     if (fs.existsSync(filePath)) {
       const stat = fs.statSync(filePath);
-      if (cachedState && stat.mtimeMs === cachedMtimeMs) {
-        return cachedState;
+      if (cachedFileState && stat.mtimeMs === cachedFileMtimeMs) {
+        return cachedFileState;
       }
       const text = fs.readFileSync(filePath, 'utf8');
       const parsed = JSON.parse(text) as Partial<DemoStoreState>;
-      cachedState = normalizeLoadedState(parsed);
-      cachedMtimeMs = stat.mtimeMs;
-      return cachedState;
+      cachedFileState = normalizeLoadedState(parsed);
+      cachedFileMtimeMs = stat.mtimeMs;
+      return cachedFileState;
     }
   } catch {
     // Fall through to initialize empty DB
   }
 
   const initial = createEmptyAppState();
-  saveServerDbState(initial);
+  saveFileDbState(initial);
   return initial;
 }
 
-export function saveServerDbState(nextState: DemoStoreState): DemoStoreState {
+function saveFileDbState(nextState: DemoStoreState): DemoStoreState {
   const filePath = resolveDbFilePath();
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
@@ -134,12 +183,77 @@ export function saveServerDbState(nextState: DemoStoreState): DemoStoreState {
   fs.renameSync(tmpPath, filePath);
 
   try {
-    cachedMtimeMs = fs.statSync(filePath).mtimeMs;
+    cachedFileMtimeMs = fs.statSync(filePath).mtimeMs;
   } catch {
-    cachedMtimeMs = Date.now();
+    cachedFileMtimeMs = Date.now();
   }
-  cachedState = toWrite;
+  cachedFileState = toWrite;
   return toWrite;
+}
+
+interface StateRow extends RowDataPacket {
+  state_json: string;
+  updated_at: number | string;
+}
+
+interface UpdatedAtRow extends RowDataPacket {
+  updated_at: number | string;
+}
+
+export async function getServerDbUpdatedAt(): Promise<number | null> {
+  const pool = getMysqlPool();
+  if (pool) {
+    try {
+      await ensureMysqlSchema(pool);
+      const [rows] = await pool.query<UpdatedAtRow[]>(
+        'SELECT updated_at FROM bus_app_state WHERE id = ? LIMIT 1',
+        [MYSQL_STATE_ROW_ID]
+      );
+      if (rows[0]) {
+        return Number(rows[0].updated_at);
+      }
+      return null;
+    } catch {
+      // Fall back to file store if MySQL is temporarily unreachable
+    }
+  }
+  return getFileDbState().updatedAt;
+}
+
+export async function getServerDbState(): Promise<{
+  state: DemoStoreState;
+  storage: 'hostinger-mysql' | 'hostinger-disk';
+}> {
+  const pool = getMysqlPool();
+  if (pool) {
+    try {
+      await ensureMysqlSchema(pool);
+      const [rows] = await pool.query<StateRow[]>(
+        'SELECT state_json, updated_at FROM bus_app_state WHERE id = ? LIMIT 1',
+        [MYSQL_STATE_ROW_ID]
+      );
+      if (rows[0]?.state_json) {
+        const parsed = JSON.parse(rows[0].state_json) as Partial<DemoStoreState>;
+        return {
+          state: normalizeLoadedState({
+            ...parsed,
+            updatedAt: Number(rows[0].updated_at) || parsed.updatedAt,
+          }),
+          storage: 'hostinger-mysql',
+        };
+      }
+      const initial = createEmptyAppState();
+      await pool.query(
+        'INSERT INTO bus_app_state (id, state_json, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE updated_at = updated_at',
+        [MYSQL_STATE_ROW_ID, JSON.stringify(initial), initial.updatedAt]
+      );
+      return { state: initial, storage: 'hostinger-mysql' };
+    } catch {
+      // Fall back to persistent file store
+    }
+  }
+
+  return { state: getFileDbState(), storage: 'hostinger-disk' };
 }
 
 export type ServerMutationAction =
@@ -224,12 +338,11 @@ export function resolveServerUserRole(email: string, state: DemoStoreState): Use
   return 'student';
 }
 
-export function applyServerMutation(
+function runMutationOnState(
+  current: DemoStoreState,
   action: ServerMutationAction,
   payload: Record<string, unknown>
 ): DemoStoreState {
-  // Always read fresh state from disk before mutating so concurrent workers stay consistent
-  const current = getServerDbState();
   const store = createDemoStore({ persist: false, startEmpty: true });
   store.hydrateFromRemote(current);
 
@@ -439,5 +552,54 @@ export function applyServerMutation(
       break;
   }
 
-  return saveServerDbState(store.getState());
+  return {
+    ...store.getState(),
+    version: 2,
+    updatedAt: Date.now(),
+  };
+}
+
+export async function applyServerMutation(
+  action: ServerMutationAction,
+  payload: Record<string, unknown>
+): Promise<{
+  state: DemoStoreState;
+  storage: 'hostinger-mysql' | 'hostinger-disk';
+}> {
+  const pool = getMysqlPool();
+  if (pool) {
+    try {
+      await ensureMysqlSchema(pool);
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const [rows] = await conn.query<StateRow[]>(
+          'SELECT state_json, updated_at FROM bus_app_state WHERE id = ? FOR UPDATE',
+          [MYSQL_STATE_ROW_ID]
+        );
+        const current = rows[0]?.state_json
+          ? normalizeLoadedState(JSON.parse(rows[0].state_json) as Partial<DemoStoreState>)
+          : createEmptyAppState();
+
+        const nextState = runMutationOnState(current, action, payload);
+        await conn.query(
+          'INSERT INTO bus_app_state (id, state_json, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = VALUES(updated_at)',
+          [MYSQL_STATE_ROW_ID, JSON.stringify(nextState), nextState.updatedAt]
+        );
+        await conn.commit();
+        return { state: nextState, storage: 'hostinger-mysql' };
+      } catch (err) {
+        await conn.rollback().catch(() => undefined);
+        throw err;
+      } finally {
+        conn.release();
+      }
+    } catch {
+      // Fall back cleanly to persistent file store if MySQL connection fails
+    }
+  }
+
+  const current = getFileDbState();
+  const nextState = runMutationOnState(current, action, payload);
+  return { state: saveFileDbState(nextState), storage: 'hostinger-disk' };
 }

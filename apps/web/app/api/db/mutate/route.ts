@@ -116,7 +116,7 @@ export async function POST(request: Request) {
         );
       }
 
-      const currentState = getServerDbState();
+      const { state: currentState } = await getServerDbState();
       const role = resolveServerUserRole(identity.email, currentState);
 
       if (ADMIN_ONLY_ACTIONS.has(action) && role !== 'admin') {
@@ -138,9 +138,9 @@ export async function POST(request: Request) {
       }
     }
 
-    const nextState = applyServerMutation(action, payload);
+    const { state: nextState, storage } = await applyServerMutation(action, payload);
     return NextResponse.json(
-      { ok: true, state: nextState },
+      { ok: true, state: nextState, storage },
       {
         headers: {
           'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',

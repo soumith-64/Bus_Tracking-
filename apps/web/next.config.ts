@@ -2,6 +2,7 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  serverExternalPackages: ['mysql2'],
   transpilePackages: ['@bus-track/shared', '@bus-track/ui'],
   reactStrictMode: true,
   images: {
