@@ -248,10 +248,18 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
   }, [baseStore, getFirebaseIdToken, isDemoMode, pushToast]);
 
   const pullLatestHostingerDb = useCallback(
-    async (forceFull = false) => {
+    async (forceFull = false, tokenOverride?: () => Promise<string | null>) => {
       if (isDemoMode) return;
       const since = forceFull ? 0 : lastServerUpdatedAtRef.current;
-      const res = await fetchHostingerDbState(since);
+      const parentCode =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('code')
+          : null;
+      const res = await fetchHostingerDbState({
+        since,
+        getIdToken: tokenOverride ?? getFirebaseIdToken,
+        parentCode,
+      });
       if (!res) return;
       if (!res.unchanged && res.state) {
         lastServerUpdatedAtRef.current = res.state.updatedAt;
@@ -260,7 +268,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
         lastServerUpdatedAtRef.current = res.updatedAt;
       }
     },
-    [baseStore, isDemoMode]
+    [baseStore, getFirebaseIdToken, isDemoMode]
   );
 
   const refreshUserLocation = useCallback(() => {
@@ -310,7 +318,8 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Ensure latest Hostinger DB is loaded before resolving driver/user roles
-      await pullLatestHostingerDb(true);
+      const getThisToken = () => fbUser.getIdToken().catch(() => null);
+      await pullLatestHostingerDb(true, getThisToken);
 
       const displayName =
         fbUser.displayName?.trim() || deriveNameFromEmail(email);
@@ -319,7 +328,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       const regRes = await sendHostingerMutation(
         'registerUser',
         { uid: fbUser.uid, email, name: displayName },
-        async () => fbUser.getIdToken().catch(() => null)
+        getThisToken
       );
       if (regRes.ok) {
         lastServerUpdatedAtRef.current = regRes.state.updatedAt;

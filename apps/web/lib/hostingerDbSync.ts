@@ -28,15 +28,33 @@ export interface HostingerSyncCallbacks {
   onError?: (action: string, message: string) => void;
 }
 
-export async function fetchHostingerDbState(
-  since?: number
-): Promise<{ unchanged: true; updatedAt: number } | { unchanged: false; state: DemoStoreState } | null> {
+export async function fetchHostingerDbState(options: {
+  since?: number;
+  getIdToken?: () => Promise<string | null>;
+  parentCode?: string | null;
+} = {}): Promise<
+  { unchanged: true; updatedAt: number } | { unchanged: false; state: DemoStoreState } | null
+> {
   try {
-    const qs = since && since > 0 ? `?since=${since}` : '';
+    const params = new URLSearchParams();
+    if (options.since && options.since > 0) {
+      params.set('since', String(options.since));
+    }
+    if (options.parentCode) {
+      params.set('parentCode', options.parentCode);
+    }
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (options.getIdToken) {
+      const token = await options.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
     const resp = await fetch(`/api/db/state${qs}`, {
       method: 'GET',
       cache: 'no-store',
-      headers: { Accept: 'application/json' },
+      headers,
     });
     if (!resp.ok) return null;
     return (await resp.json()) as

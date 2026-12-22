@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
+import mysql, { type Pool, type PoolConnection, type RowDataPacket } from 'mysql2/promise';
 import {
   createDemoStore,
   createEmptyAppState,
   DEFAULT_NOTIFICATION_PREFERENCES,
   isPsgCollegeEmail,
+  normalizeInviteCode,
   type Bus,
   type BusRoute,
   type DelayReportInput,
@@ -64,15 +65,468 @@ function getMysqlPool(): Pool | null {
 
 async function ensureMysqlSchema(pool: Pool): Promise<void> {
   if (mysqlSchemaReady) return;
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS bus_app_state (
+
+  const statements = [
+    `CREATE TABLE IF NOT EXISTS bus_app_state (
       id VARCHAR(64) PRIMARY KEY,
       state_json LONGTEXT NOT NULL,
       updated_at BIGINT NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_users (
+      uid VARCHAR(128) PRIMARY KEY,
+      email VARCHAR(254) NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      role VARCHAR(32) NOT NULL,
+      phone VARCHAR(32) NULL,
+      roll_number VARCHAR(64) NULL,
+      department VARCHAR(80) NULL,
+      guardian_name VARCHAR(120) NULL,
+      guardian_phone VARCHAR(32) NULL,
+      blood_group VARCHAR(16) NULL,
+      address VARCHAR(255) NULL,
+      route_id VARCHAR(64) NULL,
+      stop_id VARCHAR(64) NULL,
+      updated_at BIGINT NOT NULL,
+      INDEX idx_bus_users_email (email)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_buses (
+      id VARCHAR(64) PRIMARY KEY,
+      code VARCHAR(32) NOT NULL,
+      registration_number VARCHAR(32) NOT NULL,
+      capacity INT NOT NULL,
+      model VARCHAR(80) NOT NULL,
+      assigned_route_id VARCHAR(64) NULL,
+      assigned_driver_id VARCHAR(128) NULL,
+      active TINYINT(1) NOT NULL DEFAULT 1
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_routes (
+      id VARCHAR(64) PRIMARY KEY,
+      code VARCHAR(32) NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      direction VARCHAR(32) NOT NULL,
+      start_time VARCHAR(16) NOT NULL,
+      total_distance_km DOUBLE NOT NULL DEFAULT 0,
+      stops_count INT NOT NULL DEFAULT 0,
+      assigned_bus_id VARCHAR(64) NULL,
+      assigned_driver_id VARCHAR(128) NULL,
+      active TINYINT(1) NOT NULL DEFAULT 1
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_drivers (
+      id VARCHAR(64) PRIMARY KEY,
+      uid VARCHAR(128) NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      email VARCHAR(254) NOT NULL,
+      phone VARCHAR(32) NOT NULL,
+      staff_role VARCHAR(32) NOT NULL DEFAULT 'driver',
+      assigned_bus_id VARCHAR(64) NULL,
+      assigned_route_id VARCHAR(64) NULL,
+      active TINYINT(1) NOT NULL DEFAULT 1,
+      INDEX idx_bus_drivers_email (email)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_allocations (
+      email VARCHAR(254) PRIMARY KEY,
+      student_name VARCHAR(120) NOT NULL,
+      bus_id VARCHAR(64) NOT NULL,
+      route_id VARCHAR(64) NOT NULL,
+      stop_id VARCHAR(64) NULL,
+      allocated_by VARCHAR(128) NOT NULL,
+      allocated_at BIGINT NOT NULL,
+      INDEX idx_bus_alloc_route (route_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_trips (
+      id VARCHAR(64) PRIMARY KEY,
+      route_id VARCHAR(64) NOT NULL,
+      bus_id VARCHAR(64) NOT NULL,
+      driver_id VARCHAR(128) NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      lat DOUBLE NULL,
+      lng DOUBLE NULL,
+      speed_kmh DOUBLE NULL,
+      sharing_location TINYINT(1) NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL,
+      INDEX idx_bus_trips_route (route_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_grievances (
+      id VARCHAR(64) PRIMARY KEY,
+      ticket_no VARCHAR(32) NOT NULL,
+      submitted_by_email VARCHAR(254) NOT NULL,
+      submitted_by_name VARCHAR(120) NOT NULL,
+      submitted_by_role VARCHAR(32) NOT NULL,
+      route_id VARCHAR(64) NULL,
+      bus_code VARCHAR(32) NULL,
+      category VARCHAR(32) NOT NULL,
+      priority VARCHAR(16) NOT NULL,
+      status VARCHAR(24) NOT NULL,
+      escalated TINYINT(1) NOT NULL DEFAULT 0,
+      subject VARCHAR(160) NOT NULL,
+      resolution_note TEXT NULL,
+      updated_at BIGINT NOT NULL,
+      INDEX idx_bus_grv_status (status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_change_requests (
+      id VARCHAR(64) PRIMARY KEY,
+      student_email VARCHAR(254) NOT NULL,
+      student_name VARCHAR(120) NOT NULL,
+      from_route_id VARCHAR(64) NULL,
+      requested_route_id VARCHAR(64) NOT NULL,
+      travel_date VARCHAR(32) NOT NULL,
+      reason VARCHAR(300) NOT NULL,
+      status VARCHAR(24) NOT NULL,
+      created_at BIGINT NOT NULL,
+      INDEX idx_bus_req_status (status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_notices (
+      id VARCHAR(64) PRIMARY KEY,
+      title VARCHAR(160) NOT NULL,
+      message TEXT NOT NULL,
+      severity VARCHAR(24) NOT NULL,
+      route_id VARCHAR(64) NULL,
+      created_by_name VARCHAR(120) NOT NULL,
+      created_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_parent_links (
+      code VARCHAR(32) PRIMARY KEY,
+      student_uid VARCHAR(128) NOT NULL,
+      student_name VARCHAR(120) NOT NULL,
+      route_id VARCHAR(64) NOT NULL,
+      stop_id VARCHAR(64) NOT NULL,
+      active TINYINT(1) NOT NULL DEFAULT 1,
+      expires_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  ];
+
+  for (const sql of statements) {
+    await pool.query(sql);
+  }
+
   mysqlSchemaReady = true;
-  console.log('[serverDb] Connected to Hostinger MySQL (bus_app_state ready)');
+  console.log('[serverDb] Connected to Hostinger MySQL (all relational tables ready)');
+}
+
+/**
+ * Mirrors the committed state into normalized relational MySQL tables so
+ * all data is cleanly inspectable, queryable, and exportable in Hostinger phpMyAdmin.
+ */
+async function syncNormalizedMysqlTables(
+  conn: PoolConnection,
+  state: DemoStoreState
+): Promise<void> {
+  await conn.query('DELETE FROM bus_users');
+  for (const u of state.users) {
+    await conn.query(
+      `INSERT INTO bus_users
+        (uid, email, name, role, phone, roll_number, department, guardian_name, guardian_phone, blood_group, address, route_id, stop_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        u.uid,
+        u.email ?? '',
+        u.name,
+        u.role,
+        u.phone ?? null,
+        u.rollNumber ?? null,
+        u.department ?? null,
+        u.guardianName ?? null,
+        u.guardianPhone ?? null,
+        u.bloodGroup ?? null,
+        u.address ?? null,
+        u.routeId ?? null,
+        u.stopId ?? null,
+        state.updatedAt,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_buses');
+  for (const b of state.buses) {
+    await conn.query(
+      `INSERT INTO bus_buses
+        (id, code, registration_number, capacity, model, assigned_route_id, assigned_driver_id, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        b.id,
+        b.code,
+        b.registrationNumber,
+        b.capacity,
+        b.model,
+        b.assignedRouteId ?? null,
+        b.assignedDriverId ?? null,
+        b.active ? 1 : 0,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_routes');
+  for (const r of state.routes) {
+    await conn.query(
+      `INSERT INTO bus_routes
+        (id, code, name, direction, start_time, total_distance_km, stops_count, assigned_bus_id, assigned_driver_id, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        r.id,
+        r.code,
+        r.name,
+        r.direction,
+        r.startTime,
+        r.totalDistanceKm,
+        r.stops.length,
+        r.assignedBusId ?? null,
+        r.assignedDriverId ?? null,
+        r.active ? 1 : 0,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_drivers');
+  for (const d of state.drivers) {
+    await conn.query(
+      `INSERT INTO bus_drivers
+        (id, uid, name, email, phone, staff_role, assigned_bus_id, assigned_route_id, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        d.id,
+        d.uid,
+        d.name,
+        d.email,
+        d.phone,
+        d.staffRole ?? 'driver',
+        d.assignedBusId ?? null,
+        d.assignedRouteId ?? null,
+        d.active ? 1 : 0,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_allocations');
+  for (const a of state.allocations) {
+    await conn.query(
+      `INSERT INTO bus_allocations
+        (email, student_name, bus_id, route_id, stop_id, allocated_by, allocated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        a.email.toLowerCase(),
+        a.studentName,
+        a.busId,
+        a.routeId,
+        a.stopId ?? null,
+        a.allocatedBy,
+        a.allocatedAt,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_trips');
+  for (const t of state.trips) {
+    await conn.query(
+      `INSERT INTO bus_trips
+        (id, route_id, bus_id, driver_id, status, lat, lng, speed_kmh, sharing_location, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        t.id,
+        t.routeId,
+        t.busId,
+        t.driverId,
+        t.status,
+        t.currentLocation?.lat ?? null,
+        t.currentLocation?.lng ?? null,
+        t.currentLocation?.speedKmh ?? null,
+        t.sharingLocation ? 1 : 0,
+        t.updatedAt,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_grievances');
+  for (const g of state.grievances) {
+    await conn.query(
+      `INSERT INTO bus_grievances
+        (id, ticket_no, submitted_by_email, submitted_by_name, submitted_by_role, route_id, bus_code, category, priority, status, escalated, subject, resolution_note, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        g.id,
+        g.ticketNo,
+        g.submittedByEmail,
+        g.submittedByName,
+        g.submittedByRole,
+        g.routeId ?? null,
+        g.busCode ?? null,
+        g.category,
+        g.priority,
+        g.status,
+        g.escalated ? 1 : 0,
+        g.subject,
+        g.resolutionNote ?? '',
+        g.updatedAt,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_change_requests');
+  for (const req of state.busChangeRequests) {
+    await conn.query(
+      `INSERT INTO bus_change_requests
+        (id, student_email, student_name, from_route_id, requested_route_id, travel_date, reason, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        req.id,
+        req.studentEmail,
+        req.studentName,
+        req.fromRouteId ?? null,
+        req.requestedRouteId,
+        req.travelDate,
+        req.reason,
+        req.status,
+        req.createdAt,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_notices');
+  for (const n of state.notices) {
+    await conn.query(
+      `INSERT INTO bus_notices
+        (id, title, message, severity, route_id, created_by_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        n.id,
+        n.title,
+        n.message,
+        n.severity,
+        n.routeId ?? null,
+        n.createdByName,
+        n.createdAt,
+      ]
+    );
+  }
+
+  await conn.query('DELETE FROM bus_parent_links');
+  for (const l of state.parentLinks) {
+    await conn.query(
+      `INSERT INTO bus_parent_links
+        (code, student_uid, student_name, route_id, stop_id, active, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        l.code,
+        l.studentUid,
+        l.studentName,
+        l.routeId,
+        l.stopId,
+        l.active ? 1 : 0,
+        l.expiresAt,
+      ]
+    );
+  }
+}
+
+/**
+ * Role-scoped state filtering so each portal receives ONLY the data it is
+ * authorized to see — protecting PII and keeping API payloads fast and lean.
+ */
+export function filterStateForViewer(
+  state: DemoStoreState,
+  viewer:
+    | { type: 'user'; uid: string; email: string; role: UserRole }
+    | { type: 'parent'; code: string }
+): DemoStoreState {
+  if (viewer.type === 'parent') {
+    const cleaned = normalizeInviteCode(viewer.code);
+    const link = state.parentLinks.find(
+      (l) => l.active && l.code.toUpperCase() === cleaned
+    );
+    if (!link) {
+      return createEmptyAppState(state.updatedAt);
+    }
+    const route = state.routes.find((r) => r.id === link.routeId);
+    const busIds = new Set(route?.assignedBusId ? [route.assignedBusId] : []);
+    return {
+      ...createEmptyAppState(state.updatedAt),
+      routes: route ? [route] : [],
+      buses: state.buses.filter(
+        (b) => b.assignedRouteId === link.routeId || busIds.has(b.id)
+      ),
+      trips: state.trips.filter((t) => t.routeId === link.routeId),
+      notices: state.notices.filter(
+        (n) => n.routeId === null || n.routeId === link.routeId
+      ),
+      parentLinks: [link],
+    };
+  }
+
+  if (viewer.role === 'admin' || viewer.role === 'management') {
+    return state;
+  }
+
+  const emailLower = viewer.email.trim().toLowerCase();
+
+  if (viewer.role === 'driver') {
+    const myDriver = state.drivers.find(
+      (d) => d.email.toLowerCase() === emailLower || d.uid === viewer.uid
+    );
+    const myRouteId = myDriver?.assignedRouteId ?? null;
+    return {
+      ...state,
+      drivers: myDriver ? [myDriver] : state.drivers,
+      users: state.users.filter(
+        (u) => u.uid === viewer.uid || u.email?.toLowerCase() === emailLower
+      ),
+      allocations: myRouteId
+        ? state.allocations.filter((a) => a.routeId === myRouteId)
+        : [],
+      busChangeRequests: [],
+      parentLinks: [],
+      grievances: state.grievances.filter(
+        (g) =>
+          g.submittedByEmail.toLowerCase() === emailLower ||
+          (myRouteId && g.routeId === myRouteId)
+      ),
+    };
+  }
+
+  // Student: strictly scoped to own allocation, own profile, own requests, own grievances, own parentLinks
+  const myAlloc = state.allocations.find(
+    (a) => a.email.toLowerCase() === emailLower
+  );
+  const myRoute = myAlloc
+    ? state.routes.find((r) => r.id === myAlloc.routeId)
+    : undefined;
+  const myDriverId = myRoute?.assignedDriverId ?? null;
+
+  return {
+    ...state,
+    // Keep routes & buses so student can view allotted bus and submit bus change requests
+    drivers: myDriverId
+      ? state.drivers.filter((d) => d.id === myDriverId)
+      : [],
+    trips: myAlloc
+      ? state.trips.filter((t) => t.routeId === myAlloc.routeId)
+      : [],
+    notices: state.notices.filter(
+      (n) => n.routeId === null || (myAlloc && n.routeId === myAlloc.routeId)
+    ),
+    users: state.users.filter(
+      (u) => u.uid === viewer.uid || u.email?.toLowerCase() === emailLower
+    ),
+    allocations: myAlloc ? [myAlloc] : [],
+    busChangeRequests: state.busChangeRequests.filter(
+      (r) => r.studentEmail.toLowerCase() === emailLower
+    ),
+    grievances: state.grievances.filter(
+      (g) => g.submittedByEmail.toLowerCase() === emailLower
+    ),
+    parentLinks: state.parentLinks.filter(
+      (l) => l.studentUid === viewer.uid || l.studentUid === `uid-${emailLower.replace(/[^a-z0-9]/g, '-')}`
+    ),
+    analytics: [],
+  };
 }
 
 /**
@@ -210,7 +664,7 @@ export async function getServerDbUpdatedAt(): Promise<number | null> {
       }
       return null;
     } catch {
-      // Fall back to file store if MySQL is temporarily unreachable
+      // Fall back to file store
     }
   }
   return getFileDbState().updatedAt;
@@ -244,8 +698,8 @@ export async function getServerDbState(): Promise<{
         [MYSQL_STATE_ROW_ID, JSON.stringify(initial), initial.updatedAt]
       );
       return { state: initial, storage: 'hostinger-mysql' };
-    } catch {
-      // Fall back to persistent file store
+    } catch (err) {
+      console.error('[serverDb] MySQL read fallback:', err instanceof Error ? err.message : err);
     }
   }
 
@@ -582,6 +1036,10 @@ export async function applyServerMutation(
           'INSERT INTO bus_app_state (id, state_json, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = VALUES(updated_at)',
           [MYSQL_STATE_ROW_ID, JSON.stringify(nextState), nextState.updatedAt]
         );
+
+        // Mirror into normalized relational MySQL tables for phpMyAdmin & SQL analytics
+        await syncNormalizedMysqlTables(conn, nextState);
+
         await conn.commit();
         return { state: nextState, storage: 'hostinger-mysql' };
       } catch (err) {
@@ -590,8 +1048,8 @@ export async function applyServerMutation(
       } finally {
         conn.release();
       }
-    } catch {
-      // Fall back cleanly to persistent file store if MySQL connection fails
+    } catch (err) {
+      console.error('[serverDb] MySQL write fallback:', err instanceof Error ? err.message : err);
     }
   }
 
