@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation';
 import { motion, useAnimate, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRightLeft,
   Ban,
   BatteryCharging,
@@ -15,7 +14,6 @@ import {
   Clock,
   CloudRain,
   Gauge,
-  LogOut,
   MapPinOff,
   MessageSquare,
   Moon,
@@ -51,12 +49,10 @@ import {
 } from '@bus-track/shared';
 import {
   AppFooter,
-  Brand,
   BusLiveMap,
   BusRoadLoader,
   DelayBanner,
   EmptyGateState,
-  InstallAppButton,
   PageTransition,
   PrivacyNoteBanner,
   StatusBadge,
@@ -65,6 +61,7 @@ import {
 } from '@bus-track/ui';
 import { useBusData } from '@/lib/busDataContext';
 import { BusQrModal } from '@/components/BusQrModal';
+import { PortalHeader } from '@/components/PortalHeader';
 import { BusQrScannerModal } from './BusQrScannerModal';
 import { parseAndVerifyBusQr } from '@/lib/busQr';
 import {
@@ -128,15 +125,6 @@ const DELAY_PRESETS: readonly DelayPresetOption[] = [
     icon: Ban,
   },
 ];
-
-const NAV_LINKS = [
-  { href: '/student', label: 'Student', active: false },
-  { href: '/parent', label: 'Parent', active: false },
-  { href: '/driver', label: 'Driver / Conductor', active: true },
-  { href: '/admin', label: 'Admin', active: false },
-  { href: '/management', label: 'Management', active: false },
-  { href: '/privacy', label: 'Privacy', active: false },
-] as const;
 
 function mapTripToBadgeStatus(trip: Trip | null): BusStatus {
   if (!trip) return 'idle';
@@ -1018,75 +1006,21 @@ export function DriverPortal() {
 
   return (
     <div className="flex min-h-[100svh] flex-col bg-[#f5f8f7] text-slate-950">
-      {/* Sticky Frosted WOwBus / PSGiTech PageShell Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-20 max-w-6xl items-center justify-between gap-3 px-4 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <Link
-              href="/"
-              aria-label="Back to portal home"
-              className="icon-button shrink-0 bg-slate-100 hover:bg-slate-200/80"
-            >
-              <ArrowLeft size={19} aria-hidden="true" />
-            </Link>
-            <Brand />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <nav aria-label="Portal navigation" className="hidden items-center gap-1 md:flex">
-              {NAV_LINKS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={
-                    item.active
-                      ? 'rounded-xl bg-[#6c1d45] px-3.5 py-2 text-xs font-bold text-white shadow-sm'
-                      : 'rounded-xl px-3.5 py-2 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950'
-                  }
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </nav>
-
-            <span
-              className={
-                isGpsSharingLive
-                  ? 'inline-flex shrink-0 items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200'
-                  : 'inline-flex shrink-0 items-center gap-2 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 ring-1 ring-slate-200'
-              }
-            >
-              <span
-                className={
-                  isGpsSharingLive
-                    ? 'live-dot h-2 w-2 rounded-full bg-emerald-500'
-                    : 'h-2 w-2 rounded-full bg-slate-400'
-                }
-                aria-hidden="true"
-              />
-              {isGpsSharingLive ? 'GPS Live' : 'GPS Off'}
-            </span>
-
-            <InstallAppButton compact />
-
-            <button
-              type="button"
-              onClick={() => {
-                stopTrackingLoops();
-                signOut();
-                router.replace('/');
-              }}
-              data-testid="logout-btn"
-              aria-label="Sign out"
-              title="Sign out"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-rose-50 hover:text-rose-700"
-            >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign out</span>
-            </button>
-          </div>
-        </div>
-      </header>
+      <PortalHeader
+        activePortal="driver"
+        statusPill={{
+          label: isGpsSharingLive ? 'GPS Live' : 'GPS Off',
+          live: isGpsSharingLive,
+          title: isGpsSharingLive
+            ? 'Live GPS is broadcasting to students'
+            : 'GPS sharing is off',
+        }}
+        onSignOut={() => {
+          stopTrackingLoops();
+          signOut();
+          router.replace('/');
+        }}
+      />
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-7 sm:px-6 lg:py-10">
         {state.routes.length === 0 || state.buses.length === 0 ? (

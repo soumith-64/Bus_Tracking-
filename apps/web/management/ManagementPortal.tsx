@@ -1,16 +1,14 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeft,
   BarChart3,
   Bus as BusIcon,
   Download,
   GraduationCap,
-  LogOut,
   Map as MapIcon,
+  Printer,
   ShieldAlert,
 } from 'lucide-react';
 import {
@@ -21,16 +19,16 @@ import {
 } from '@bus-track/shared';
 import {
   AppFooter,
-  Brand,
   BusLiveMap,
   BusRoadLoader,
-  InstallAppButton,
   PageTransition,
   StatusBadge,
 } from '@bus-track/ui';
 import { useBusData } from '@/lib/busDataContext';
 import { GrievancesSection } from '@/admin/GrievancesSection';
 import { buildBusMarkerForTrip, mapTripToStatusBadge } from '@/admin/types';
+import { PortalHeader } from '@/components/PortalHeader';
+import { openPrintableExecutiveReport } from '@/lib/reportExports';
 
 type MgmtTabId = 'dashboard' | 'live' | 'grievances' | 'reports';
 
@@ -40,15 +38,6 @@ const TRANSPORT_EMAIL =
   process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_EMAIL || 'transport@psgitech.ac.in';
 const TRANSPORT_PHONE =
   process.env.NEXT_PUBLIC_TRANSPORT_OFFICE_PHONE || '+91 44 2235 8400';
-
-const NAV_LINKS = [
-  { href: '/student', label: 'Student', active: false },
-  { href: '/parent', label: 'Parent', active: false },
-  { href: '/driver', label: 'Driver', active: false },
-  { href: '/admin', label: 'Admin', active: false },
-  { href: '/management', label: 'Management', active: true },
-  { href: '/privacy', label: 'Privacy', active: false },
-] as const;
 
 function downloadCsv(filename: string, rows: Array<Array<string | number>>) {
   const escape = (v: string | number) => {
@@ -243,60 +232,46 @@ export function ManagementPortal() {
 
   return (
     <div className="flex min-h-[100svh] flex-col bg-[#f5f8f7] text-slate-950">
-      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-20 max-w-6xl items-center justify-between gap-3 px-4 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <Link
-              href="/"
-              aria-label="Back to home"
-              className="icon-button shrink-0 bg-slate-100 hover:bg-slate-200/80"
-            >
-              <ArrowLeft size={19} aria-hidden="true" />
-            </Link>
-            <Brand />
-          </div>
+      <PortalHeader
+        activePortal="management"
+        statusPill={{
+          label: `${kpis.activeTrips} live`,
+          live: kpis.activeTrips > 0,
+        }}
+        onSignOut={handleLogout}
+      />
 
-          <div className="flex items-center gap-2">
-            <nav aria-label="Portal navigation" className="hidden items-center gap-1 md:flex">
-              {NAV_LINKS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={
-                    item.active
-                      ? 'rounded-xl bg-[#6c1d45] px-3.5 py-2 text-xs font-bold text-white shadow-sm'
-                      : 'rounded-xl px-3.5 py-2 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950'
-                  }
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </nav>
-
-            <InstallAppButton compact />
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-7 sm:px-6 lg:px-8 lg:py-9">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#6c1d45]">
+                Executive Oversight
+              </p>
+              <h1 className="mt-2 text-3xl font-extrabold tracking-[-0.04em] text-slate-950 md:text-4xl">
+                Management Portal
+              </h1>
+            </div>
 
             <button
               type="button"
-              onClick={handleLogout}
-              data-testid="logout-btn"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-rose-50 hover:text-rose-700"
+              onClick={() =>
+                openPrintableExecutiveReport({
+                  routes: state.routes,
+                  buses: state.buses,
+                  drivers: state.drivers,
+                  trips: state.trips,
+                  allocations: state.allocations,
+                  users: state.users,
+                  grievances: state.grievances,
+                  notices: state.notices,
+                })
+              }
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl bg-[#6c1d45] px-4 py-2 text-xs font-extrabold text-white shadow-md shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
             >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign out</span>
+              <Printer className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
+              Download Executive PDF
             </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-7 sm:px-6 lg:px-8 lg:py-9">
-        <div className="space-y-4">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#6c1d45]">
-              Executive Oversight
-            </p>
-            <h1 className="mt-2 text-3xl font-extrabold tracking-[-0.04em] text-slate-950 md:text-4xl">
-              Management Portal
-            </h1>
           </div>
 
           <div

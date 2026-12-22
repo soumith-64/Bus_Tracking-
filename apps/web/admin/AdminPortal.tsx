@@ -1,14 +1,12 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeft,
   BarChart3,
   Bus as BusIcon,
+  Download,
   GraduationCap,
-  LogOut,
   MapPin,
   Megaphone,
   MessageSquare,
@@ -28,13 +26,13 @@ import type {
 } from '@bus-track/shared';
 import {
   AppFooter,
-  Brand,
   BusRoadLoader,
-  InstallAppButton,
   PageTransition,
 } from '@bus-track/ui';
 import { useBusData } from '@/lib/busDataContext';
 import { getFirebaseClient } from '@/lib/firebase';
+import { PortalHeader } from '@/components/PortalHeader';
+import { openPrintableExecutiveReport } from '@/lib/reportExports';
 import { FleetAssignmentsSection } from './FleetAssignmentsSection';
 import { FleetLiveSection } from './FleetLiveSection';
 import { GrievancesSection } from './GrievancesSection';
@@ -71,15 +69,6 @@ const ADMIN_TABS: AdminTabDef[] = [
   { id: 'notices', label: 'Notices', shortLabel: 'Notices', icon: Megaphone },
   { id: 'reports', label: 'Reports', shortLabel: 'Reports', icon: BarChart3 },
 ];
-
-const NAV_LINKS = [
-  { href: '/student', label: 'Student', active: false },
-  { href: '/parent', label: 'Parent', active: false },
-  { href: '/driver', label: 'Driver', active: false },
-  { href: '/admin', label: 'Admin', active: true },
-  { href: '/management', label: 'Management', active: false },
-  { href: '/privacy', label: 'Privacy', active: false },
-] as const;
 
 export function AdminPortal() {
   const router = useRouter();
@@ -404,85 +393,73 @@ export function AdminPortal() {
 
   return (
     <div className="flex min-h-[100svh] flex-col bg-[#f5f8f7] pb-20 text-slate-950 md:pb-0">
-      {/* Sticky Frosted WOwBus / PSGiTech PageShell Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-20 max-w-6xl items-center justify-between gap-3 px-4 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <Link
-              href="/"
-              aria-label="Back to home"
-              className="icon-button shrink-0 bg-slate-100 hover:bg-slate-200/80"
-            >
-              <ArrowLeft size={19} aria-hidden="true" />
-            </Link>
-            <Brand />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <nav aria-label="Portal navigation" className="hidden items-center gap-1 md:flex">
-              {NAV_LINKS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={
-                    item.active
-                      ? 'rounded-xl bg-[#6c1d45] px-3.5 py-2 text-xs font-bold text-white shadow-sm'
-                      : 'rounded-xl px-3.5 py-2 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950'
-                  }
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </nav>
-
-            {firebaseConnected && (
-              <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-[#6c1d45]/10 px-3 py-1.5 text-xs font-bold text-[#6c1d45] sm:inline-flex">
-                <span className="h-2 w-2 rounded-full bg-[#6c1d45]" aria-hidden="true" />
-                Hostinger DB Live
-              </span>
-            )}
-
-            <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
-              <span className="live-dot h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-              {activeTripsCount} live
-            </span>
-
-            <InstallAppButton compact />
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              data-testid="logout-btn"
-              aria-label="Sign out"
-              title="Sign out"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-rose-50 hover:text-rose-700"
-            >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign out</span>
-            </button>
-          </div>
-        </div>
-      </header>
+      <PortalHeader
+        activePortal="admin"
+        statusPill={{
+          label: `${activeTripsCount} live`,
+          live: activeTripsCount > 0,
+          title: firebaseConnected
+            ? 'Connected to Hostinger MySQL (Live Sync)'
+            : 'Local test mode',
+        }}
+        onSignOut={handleLogout}
+      />
 
       {/* Main Operations Content Area */}
-      <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-7 sm:px-6 lg:px-8 lg:py-9">
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-7 sm:px-6 lg:px-8 lg:py-9">
         <div className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
-                Transport Office
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
+                  Transport Office
+                </p>
+                {firebaseConnected && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#6c1d45]/10 px-2.5 py-0.5 text-[11px] font-bold text-[#6c1d45]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#6c1d45]" aria-hidden="true" />
+                    Hostinger MySQL Live
+                  </span>
+                )}
+              </div>
               <h1 className="mt-2 text-3xl font-extrabold tracking-[-0.04em] text-slate-950 md:text-4xl">
                 Fleet &amp; Student Allocation
               </h1>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {hasAnyData && (
+                <button
+                  type="button"
+                  data-testid="admin-download-report-btn"
+                  onClick={() => {
+                    openPrintableExecutiveReport({
+                      routes: state.routes,
+                      buses: state.buses,
+                      drivers: state.drivers,
+                      trips: state.trips,
+                      allocations: state.allocations,
+                      users: state.users,
+                      grievances: state.grievances,
+                      notices: state.notices,
+                    });
+                    pushToast({
+                      title: 'Executive Report Ready',
+                      body: 'Use Print → Save as PDF, or open Reports tab for CSV/JSON exports.',
+                      severity: 'info',
+                    });
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-2xl bg-slate-950 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#f2c966]" aria-hidden="true" />
+                  Download Report
+                </button>
+              )}
+
               {firebaseConnected && (
                 <button
                   type="button"
                   onClick={handleLoadPsgitechFleet}
-                  className="inline-flex items-center gap-1.5 rounded-2xl border border-[#6c1d45]/25 bg-[#6c1d45]/5 px-4 py-2 text-xs font-bold text-[#6c1d45] transition-colors hover:bg-[#6c1d45] hover:text-white"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl border border-[#6c1d45]/25 bg-[#6c1d45]/5 px-4 py-2 text-xs font-bold text-[#6c1d45] transition-colors hover:bg-[#6c1d45] hover:text-white"
                 >
                   <BusIcon className="h-3.5 w-3.5" aria-hidden="true" />
                   Load R1–R4 Fleet
@@ -493,7 +470,7 @@ export function AdminPortal() {
                 <button
                   type="button"
                   onClick={handleClearAllData}
-                  className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   Clear all data
@@ -640,7 +617,20 @@ export function AdminPortal() {
               <ReportsSection
                 analytics={state.analytics}
                 routes={state.routes}
+                buses={state.buses}
+                drivers={state.drivers}
                 trips={state.trips}
+                allocations={state.allocations}
+                users={state.users}
+                grievances={state.grievances}
+                notices={state.notices}
+                onExportToast={(label) =>
+                  pushToast({
+                    title: 'Report exported',
+                    body: label,
+                    severity: 'info',
+                  })
+                }
               />
             )}
           </div>
