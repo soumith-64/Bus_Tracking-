@@ -169,6 +169,8 @@ export interface NotificationPreferences {
   delayOver10m: boolean;
   routeChange: boolean;
   reachedCollege: boolean;
+  emailAlerts?: boolean;
+  smsAlerts?: boolean;
   leadMinutes: number;
 }
 

@@ -78,6 +78,9 @@ export type { PrivacyNoteBannerProps } from './components/PrivacyNoteBanner';
 export { ThemeToggle } from './components/ThemeToggle';
 export type { ThemeToggleProps, ThemeMode } from './components/ThemeToggle';
 
+export { InstallAppButton } from './components/InstallAppButton';
+export type { InstallAppButtonProps } from './components/InstallAppButton';
+
 // Map
 export { BusLiveMap } from './map/BusLiveMap';
 export type { BusLiveMapProps } from './map/BusLiveMap';

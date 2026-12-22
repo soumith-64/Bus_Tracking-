@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   BarChart3,
+  Bus as BusIcon,
   GraduationCap,
   LogOut,
   MapPin,
@@ -29,13 +30,19 @@ import {
   AppFooter,
   Brand,
   BusRoadLoader,
+  InstallAppButton,
   PageTransition,
 } from '@bus-track/ui';
 import { useBusData } from '@/lib/busDataContext';
+import { getFirebaseClient } from '@/lib/firebase';
 import { FleetAssignmentsSection } from './FleetAssignmentsSection';
 import { FleetLiveSection } from './FleetLiveSection';
 import { GrievancesSection } from './GrievancesSection';
-import { NoticesSection } from './NoticesSection';
+import {
+  NoticesSection,
+  type NoticeChannel,
+  type NoticeDispatchResult,
+} from './NoticesSection';
 import { ReportsSection } from './ReportsSection';
 import { RoutesStopsSection } from './RoutesStopsSection';
 import { StudentAllocationsSection } from './StudentAllocationsSection';
@@ -134,12 +141,22 @@ export function AdminPortal() {
     });
   };
 
-  const handleBroadcastNotice = (input: {
+  const handleLoadPsgitechFleet = () => {
+    store.seedPsgitechFleet();
+    pushToast({
+      title: 'PSG iTech R1–R4 Fleet Loaded',
+      body: 'Loaded Gandhipuram (R1), Annur (R2), Tirupur (R3), Pollachi (R4) + student allocations.',
+      severity: 'info',
+    });
+  };
+
+  const handleBroadcastNotice = async (input: {
     routeId: string | null;
     severity: NoticeSeverity;
     title: string;
     message: string;
-  }) => {
+    channels: NoticeChannel[];
+  }): Promise<NoticeDispatchResult | null> => {
     store.createNotice(
       {
         title: input.title,
@@ -159,9 +176,29 @@ export function AdminPortal() {
 
     pushToast({
       title: 'Notice sent',
-      body: `Published "${input.title}" to ${routeName}.`,
+      body: `Published "${input.title}" to ${routeName} (${input.channels.join(', ').toUpperCase()}).`,
       severity: input.severity,
     });
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      const fb = getFirebaseClient();
+      const token = await fb?.auth.currentUser?.getIdToken().catch(() => null);
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const resp = await fetch('/api/notify', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(input),
+      });
+      if (!resp.ok) return null;
+      return (await resp.json()) as NoticeDispatchResult;
+    } catch {
+      return null;
+    }
   };
 
   const handleDeleteNotice = (noticeId: string) => {
@@ -410,6 +447,8 @@ export function AdminPortal() {
               {activeTripsCount} live
             </span>
 
+            <InstallAppButton compact />
+
             <button
               type="button"
               onClick={handleLogout}
@@ -438,16 +477,29 @@ export function AdminPortal() {
               </h1>
             </div>
 
-            {hasAnyData && (
-              <button
-                type="button"
-                onClick={handleClearAllData}
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Clear all data
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {firebaseConnected && (
+                <button
+                  type="button"
+                  onClick={handleLoadPsgitechFleet}
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-[#6c1d45]/25 bg-[#6c1d45]/5 px-4 py-2 text-xs font-bold text-[#6c1d45] transition-colors hover:bg-[#6c1d45] hover:text-white"
+                >
+                  <BusIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  Load R1–R4 Fleet
+                </button>
+              )}
+
+              {hasAnyData && (
+                <button
+                  type="button"
+                  onClick={handleClearAllData}
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Clear all data
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Accessible Section Tabs */}

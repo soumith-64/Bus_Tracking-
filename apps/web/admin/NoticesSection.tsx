@@ -1,10 +1,24 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Megaphone, Send, Trash2 } from 'lucide-react';
+import { Bell, Mail, Megaphone, MessageSquare, Send, Trash2 } from 'lucide-react';
 import type { BusRoute, Notice, NoticeSeverity } from '@bus-track/shared';
 import { EmptyGateState, StatusBadge } from '@bus-track/ui';
 import { formatRelativeTime } from './types';
+
+export type NoticeChannel = 'web' | 'email' | 'sms';
+
+export interface NoticeDispatchResult {
+  recipientsCount?: number;
+  phoneCount?: number;
+  delivery?: {
+    web?: { note: string; sent: boolean };
+    email?: { note: string; sent: boolean };
+    sms?: { note: string; sent: boolean };
+  };
+  mailtoHref?: string | null;
+  smsHref?: string | null;
+}
 
 export interface NoticesSectionProps {
   routes: BusRoute[];
@@ -14,7 +28,8 @@ export interface NoticesSectionProps {
     severity: NoticeSeverity;
     title: string;
     message: string;
-  }) => void;
+    channels: NoticeChannel[];
+  }) => Promise<NoticeDispatchResult | null> | void;
   onDeleteNotice: (noticeId: string) => void;
 }
 
@@ -34,10 +49,17 @@ export function NoticesSection({
   const [severity, setSeverity] = useState<NoticeSeverity>('info');
   const [title, setTitle] = useState<string>('');
   const [message, setMessage] = useState<string>('');
+  const [sendWeb, setSendWeb] = useState<boolean>(true);
+  const [sendEmail, setSendEmail] = useState<boolean>(true);
+  const [sendSms, setSendSms] = useState<boolean>(true);
+  const [sending, setSending] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [lastSentLabel, setLastSentLabel] = useState<string | null>(null);
+  const [lastDispatch, setLastDispatch] = useState<NoticeDispatchResult | null>(
+    null
+  );
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedTitle = title.trim();
     const trimmedMessage = message.trim();
@@ -51,21 +73,34 @@ export function NoticesSection({
       return;
     }
 
-    setFormError(null);
-    onBroadcastNotice({
-      routeId: routeTarget === '' ? null : routeTarget,
-      severity,
-      title: trimmedTitle,
-      message: trimmedMessage,
-    });
+    const channels: NoticeChannel[] = [];
+    if (sendWeb) channels.push('web');
+    if (sendEmail) channels.push('email');
+    if (sendSms) channels.push('sms');
+    if (channels.length === 0) channels.push('web');
 
-    const targetName =
-      routeTarget === ''
-        ? 'All Routes'
-        : routes.find((r) => r.id === routeTarget)?.name ?? 'Selected route';
-    setLastSentLabel(`Sent to ${targetName}: "${trimmedTitle}"`);
-    setTitle('');
-    setMessage('');
+    setFormError(null);
+    setSending(true);
+    try {
+      const dispatch = await onBroadcastNotice({
+        routeId: routeTarget === '' ? null : routeTarget,
+        severity,
+        title: trimmedTitle,
+        message: trimmedMessage,
+        channels,
+      });
+
+      const targetName =
+        routeTarget === ''
+          ? 'All Routes'
+          : routes.find((r) => r.id === routeTarget)?.name ?? 'Selected route';
+      setLastSentLabel(`Sent to ${targetName}: "${trimmedTitle}"`);
+      setLastDispatch(dispatch ?? null);
+      setTitle('');
+      setMessage('');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -74,15 +109,20 @@ export function NoticesSection({
       <section aria-label="Broadcast route notice" className="lg:col-span-5">
         <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
           <div className="mb-5 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
-              Broadcast Notice
-            </h2>
+            <div>
+              <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                Broadcast Notice
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Send simultaneously via Web Push, Email, and SMS
+              </p>
+            </div>
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#6c1d45]/10 text-[#6c1d45]">
               <Megaphone className="h-5 w-5" aria-hidden="true" />
             </span>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4" noValidate>
             <div>
               <label
                 htmlFor="notice-route-target"
@@ -124,6 +164,44 @@ export function NoticesSection({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <span className="block text-xs font-bold text-slate-700">
+                Delivery Channels
+              </span>
+              <div className="mt-1.5 grid grid-cols-3 gap-2">
+                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-[#f5f8f7] px-2.5 py-2.5 text-xs font-bold text-slate-800 has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50 has-[:checked]:text-emerald-800">
+                  <input
+                    type="checkbox"
+                    checked={sendWeb}
+                    onChange={(e) => setSendWeb(e.target.checked)}
+                    className="sr-only"
+                  />
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Web</span>
+                </label>
+                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-[#f5f8f7] px-2.5 py-2.5 text-xs font-bold text-slate-800 has-[:checked]:border-[#6c1d45] has-[:checked]:bg-[#6c1d45]/10 has-[:checked]:text-[#6c1d45]">
+                  <input
+                    type="checkbox"
+                    checked={sendEmail}
+                    onChange={(e) => setSendEmail(e.target.checked)}
+                    className="sr-only"
+                  />
+                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Email</span>
+                </label>
+                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-[#f5f8f7] px-2.5 py-2.5 text-xs font-bold text-slate-800 has-[:checked]:border-slate-900 has-[:checked]:bg-slate-900 has-[:checked]:text-[#f2c966]">
+                  <input
+                    type="checkbox"
+                    checked={sendSms}
+                    onChange={(e) => setSendSms(e.target.checked)}
+                    className="sr-only"
+                  />
+                  <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>SMS</span>
+                </label>
+              </div>
             </div>
 
             <div>
@@ -176,21 +254,57 @@ export function NoticesSection({
             )}
 
             {lastSentLabel && !formError && (
-              <p
+              <div
                 role="status"
-                className="rounded-2xl bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200"
+                className="space-y-2 rounded-2xl bg-emerald-50 px-3.5 py-3 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200"
               >
-                {lastSentLabel}
-              </p>
+                <p>{lastSentLabel}</p>
+                {lastDispatch?.delivery && (
+                  <ul className="space-y-1 text-[11px] font-medium text-emerald-900">
+                    {lastDispatch.delivery.web && (
+                      <li>• Web: {lastDispatch.delivery.web.note}</li>
+                    )}
+                    {lastDispatch.delivery.email && (
+                      <li>• Email: {lastDispatch.delivery.email.note}</li>
+                    )}
+                    {lastDispatch.delivery.sms && (
+                      <li>• SMS: {lastDispatch.delivery.sms.note}</li>
+                    )}
+                  </ul>
+                )}
+                {(lastDispatch?.mailtoHref || lastDispatch?.smsHref) && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {lastDispatch.mailtoHref && (
+                      <a
+                        href={lastDispatch.mailtoHref}
+                        className="inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[11px] font-bold text-[#6c1d45] ring-1 ring-emerald-200 hover:bg-emerald-100"
+                      >
+                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                        Open in Mail App
+                      </a>
+                    )}
+                    {lastDispatch.smsHref && (
+                      <a
+                        href={lastDispatch.smsHref}
+                        className="inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[11px] font-bold text-slate-900 ring-1 ring-emerald-200 hover:bg-emerald-100"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        Open in SMS App
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             <button
               type="submit"
+              disabled={sending}
               data-testid="notice-broadcast-submit"
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-5 text-sm font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637]"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6c1d45] px-5 text-sm font-bold text-white shadow-lg shadow-[#6c1d45]/20 transition-colors hover:bg-[#581637] disabled:opacity-60"
             >
               <Send className="h-4 w-4 text-[#f2c966]" aria-hidden="true" />
-              Broadcast Notice
+              {sending ? 'Broadcasting...' : 'Broadcast Notice'}
             </button>
           </form>
         </div>

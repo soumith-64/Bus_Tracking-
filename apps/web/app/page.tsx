@@ -12,7 +12,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import { Brand } from '@bus-track/ui';
+import { Brand, InstallAppButton } from '@bus-track/ui';
 import { normalizeInviteCode } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
 
@@ -145,7 +145,10 @@ export default function HomePage() {
             Passwordless college email verification powered by Firebase Auth. Strictly restricted to verified @psgitech.ac.in accounts.
           </p>
         </div>
-        <p className="text-sm text-slate-500">PSGiTech BusTracking</p>
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-sm text-slate-500">PSGiTech BusTracking</p>
+          <InstallAppButton />
+        </div>
       </section>
 
       {/* Right Sign-In Card */}
@@ -488,10 +491,13 @@ export default function HomePage() {
             </form>
           )}
 
-          <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-slate-400">
-            <ShieldCheck size={14} className="text-emerald-600" aria-hidden="true" />
-            Verified @psgitech.ac.in college emails only
-          </p>
+          <div className="mt-6 flex flex-col items-center gap-3">
+            <InstallAppButton className="w-full justify-center py-2.5 lg:hidden" />
+            <p className="flex items-center justify-center gap-1.5 text-xs text-slate-400">
+              <ShieldCheck size={14} className="text-emerald-600" aria-hidden="true" />
+              Verified @psgitech.ac.in college emails only
+            </p>
+          </div>
         </div>
       </section>
     </main>

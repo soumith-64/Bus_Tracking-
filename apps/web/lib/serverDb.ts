@@ -5,6 +5,7 @@ import mysql, { type Pool, type PoolConnection, type RowDataPacket } from 'mysql
 import {
   createDemoStore,
   createEmptyAppState,
+  createPsgitechInitialState,
   DEFAULT_NOTIFICATION_PREFERENCES,
   isPsgCollegeEmail,
   normalizeInviteCode,
@@ -684,19 +685,68 @@ export async function getServerDbState(): Promise<{
       );
       if (rows[0]?.state_json) {
         const parsed = JSON.parse(rows[0].state_json) as Partial<DemoStoreState>;
-        return {
-          state: normalizeLoadedState({
-            ...parsed,
-            updatedAt: Number(rows[0].updated_at) || parsed.updatedAt,
-          }),
-          storage: 'hostinger-mysql',
-        };
+        const normalized = normalizeLoadedState({
+          ...parsed,
+          updatedAt: Number(rows[0].updated_at) || parsed.updatedAt,
+        });
+        // Auto-seed real PSG iTech R1–R4 fleet if the Hostinger MySQL DB is freshly initialized & empty
+        const isFreshEmptyDb =
+          normalized.routes.length === 0 &&
+          normalized.buses.length === 0 &&
+          normalized.allocations.length === 0 &&
+          normalized.notices.length === 0 &&
+          normalized.grievances.length === 0;
+        if (!isFreshEmptyDb) {
+          return {
+            state: normalized,
+            storage: 'hostinger-mysql',
+          };
+        }
+        const seeded = createPsgitechInitialState();
+        // Preserve any already-registered real users from previous logins
+        if (normalized.users.length > 0) {
+          const existingEmails = new Set(
+            seeded.users.map((u) => (u.email ?? '').toLowerCase())
+          );
+          for (const u of normalized.users) {
+            if (!existingEmails.has((u.email ?? '').toLowerCase())) {
+              seeded.users.push(u);
+            }
+          }
+        }
+        const conn = await pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          await conn.query(
+            'INSERT INTO bus_app_state (id, state_json, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = VALUES(updated_at)',
+            [MYSQL_STATE_ROW_ID, JSON.stringify(seeded), seeded.updatedAt]
+          );
+          await syncNormalizedMysqlTables(conn, seeded);
+          await conn.commit();
+        } catch (seedErr) {
+          await conn.rollback().catch(() => undefined);
+          throw seedErr;
+        } finally {
+          conn.release();
+        }
+        return { state: seeded, storage: 'hostinger-mysql' };
       }
-      const initial = createEmptyAppState();
-      await pool.query(
-        'INSERT INTO bus_app_state (id, state_json, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE updated_at = updated_at',
-        [MYSQL_STATE_ROW_ID, JSON.stringify(initial), initial.updatedAt]
-      );
+      const initial = createPsgitechInitialState();
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        await conn.query(
+          'INSERT INTO bus_app_state (id, state_json, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE state_json = VALUES(state_json), updated_at = VALUES(updated_at)',
+          [MYSQL_STATE_ROW_ID, JSON.stringify(initial), initial.updatedAt]
+        );
+        await syncNormalizedMysqlTables(conn, initial);
+        await conn.commit();
+      } catch (seedErr) {
+        await conn.rollback().catch(() => undefined);
+        throw seedErr;
+      } finally {
+        conn.release();
+      }
       return { state: initial, storage: 'hostinger-mysql' };
     } catch (err) {
       console.error('[serverDb] MySQL read fallback:', err instanceof Error ? err.message : err);
@@ -719,6 +769,7 @@ export type ServerMutationAction =
   | 'createNotice'
   | 'deleteNotice'
   | 'upsertRoute'
+  | 'reverseRouteDirection'
   | 'deleteRoute'
   | 'upsertBus'
   | 'deleteBus'
@@ -737,6 +788,7 @@ export type ServerMutationAction =
   | 'generateParentCode'
   | 'updateStudentPreferences'
   | 'markNotificationRead'
+  | 'seedPsgitechFleet'
   | 'clearAllData';
 
 export const ADMIN_ONLY_ACTIONS = new Set<ServerMutationAction>([
@@ -753,6 +805,7 @@ export const ADMIN_ONLY_ACTIONS = new Set<ServerMutationAction>([
   'bulkAllocateStudents',
   'removeStudentAllocation',
   'reviewBusChangeRequest',
+  'seedPsgitechFleet',
   'clearAllData',
 ]);
 
@@ -886,6 +939,9 @@ function runMutationOnState(
     case 'upsertRoute':
       store.upsertRoute(payload.route as BusRoute);
       break;
+    case 'reverseRouteDirection':
+      store.reverseRouteDirection(String(payload.routeId ?? ''));
+      break;
     case 'deleteRoute':
       store.deleteRoute(String(payload.routeId ?? ''));
       break;
@@ -996,6 +1052,9 @@ function runMutationOnState(
       break;
     case 'markNotificationRead':
       store.markNotificationRead(String(payload.notificationId ?? ''));
+      break;
+    case 'seedPsgitechFleet':
+      store.seedPsgitechFleet();
       break;
     case 'clearAllData':
       store.clearAllData();

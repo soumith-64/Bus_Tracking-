@@ -17,13 +17,17 @@ import {
   KeyRound,
   Languages,
   LogOut,
+  Mail,
   Map as MapIcon,
   MapPin,
+  MessageSquare,
+  Moon,
   Navigation,
   Route,
   Send,
   Share2,
   ShieldCheck,
+  Sun,
   User,
   WifiOff,
 } from 'lucide-react';
@@ -35,6 +39,7 @@ import {
   BusRoadLoader,
   DelayBanner,
   EmptyGateState,
+  InstallAppButton,
   StatusRoadProgress,
   StopTimeline,
   TurnSignalToggle,
@@ -44,7 +49,10 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   PSGITECH_CAMPUS,
   deriveStudentStatus,
+  fetchRoadRoute,
+  reverseRouteForReturn,
   type BusChangeRequestStatus,
+  type GeoPoint,
   type GrievanceCategory,
   type GrievancePriority,
   type NotificationPreferences,
@@ -162,6 +170,12 @@ export function StudentPortal() {
   const [activeTab, setActiveTab] = useState<StudentSectionId>('status');
   const [followBus, setFollowBus] = useState(false);
   const [locale, setLocale] = useState<PortalLocale>('en');
+  const [tripShiftOverride, setTripShiftOverride] = useState<
+    'auto' | 'morning' | 'evening'
+  >('auto');
+  const [roadPolylineByKey, setRoadPolylineByKey] = useState<
+    Record<string, GeoPoint[]>
+  >({});
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
@@ -223,6 +237,48 @@ export function StudentPortal() {
     if (!allocation) return null;
     return state.routes.find((r) => r.id === allocation.routeId) ?? null;
   }, [allocation, state.routes]);
+
+  // Single-route auto-reversal: Morning → PSG iTech / Evening ← Return (reversed)
+  const effectiveDirection = useMemo<'to_college' | 'from_college'>(() => {
+    if (tripShiftOverride === 'morning') return 'to_college';
+    if (tripShiftOverride === 'evening') return 'from_college';
+    return allocatedRoute?.direction ?? 'to_college';
+  }, [allocatedRoute?.direction, tripShiftOverride]);
+
+  const effectiveRoute = useMemo(() => {
+    if (!allocatedRoute) return null;
+    const base =
+      allocatedRoute.direction === effectiveDirection
+        ? allocatedRoute
+        : reverseRouteForReturn(allocatedRoute);
+    const cacheKey = `${base.id}:${base.direction}:${base.stops.length}`;
+    const snapped = roadPolylineByKey[cacheKey];
+    if (snapped && snapped.length >= 2) {
+      return { ...base, polyline: snapped };
+    }
+    return base;
+  }, [allocatedRoute, effectiveDirection, roadPolylineByKey]);
+
+  // Automatically snap single-route stops to real Coimbatore roads via OSRM
+  useEffect(() => {
+    if (!allocatedRoute || allocatedRoute.stops.length < 2) return;
+    const base =
+      allocatedRoute.direction === effectiveDirection
+        ? allocatedRoute
+        : reverseRouteForReturn(allocatedRoute);
+    const cacheKey = `${base.id}:${base.direction}:${base.stops.length}`;
+    if (roadPolylineByKey[cacheKey]) return;
+    if (base.polyline.length > base.stops.length + 2) return;
+
+    let cancelled = false;
+    void fetchRoadRoute(base.stops.map((s) => s.location)).then((res) => {
+      if (cancelled || !res.snappedToRoads || res.polyline.length < 2) return;
+      setRoadPolylineByKey((prev) => ({ ...prev, [cacheKey]: res.polyline }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [allocatedRoute, effectiveDirection, roadPolylineByKey]);
 
   const allocatedBus = useMemo(() => {
     if (!allocation) return null;
@@ -472,7 +528,12 @@ export function StudentPortal() {
     (
       key: keyof Pick<
         NotificationPreferences,
-        'tripStarted' | 'approaching10m' | 'delayOver10m' | 'routeChange'
+        | 'tripStarted'
+        | 'approaching10m'
+        | 'delayOver10m'
+        | 'routeChange'
+        | 'emailAlerts'
+        | 'smsAlerts'
       >,
       value: boolean,
     ) => {
@@ -485,6 +546,25 @@ export function StudentPortal() {
     },
     [localNotifications, persistPreferences],
   );
+
+  const handleSendTestWebAlert = useCallback(() => {
+    const busLabel = allocatedBus?.code ?? allocatedRoute?.code ?? 'Bus';
+    const stopLabel = selectedStop?.name ?? 'your boarding stop';
+    const title = `${busLabel} Live Alert Active`;
+    const body = `You will get live updates as ${busLabel} approaches ${stopLabel}.`;
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      window.Notification.permission === 'granted'
+    ) {
+      try {
+        new window.Notification(title, { body });
+      } catch {
+        // Fallback to in-app toast
+      }
+    }
+    pushToast({ title, body, severity: 'info' });
+  }, [allocatedBus?.code, allocatedRoute?.code, selectedStop?.name, pushToast]);
 
   const handleEnablePush = useCallback(async () => {
     const result = await requestNotificationPermission();
@@ -749,6 +829,8 @@ export function StudentPortal() {
           )}
         </button>
 
+        <InstallAppButton compact className="shadow-lg shadow-slate-900/10" />
+
         <button
           type="button"
           data-testid="logout-btn"
@@ -997,9 +1079,10 @@ export function StudentPortal() {
   // =========================================================================
   // 2. ALLOCATED STUDENT LIVE VIEW
   // =========================================================================
+  const displayRoute = effectiveRoute ?? allocatedRoute;
   const statusSummary = deriveStudentStatus({
     trip: activeTrip,
-    route: allocatedRoute,
+    route: displayRoute,
     stopId: selectedStopId,
   });
 
@@ -1007,17 +1090,17 @@ export function StudentPortal() {
   const headlineStatus = getHeadlineStatusText(activeTrip, statusSummary);
   const displayEta = resolveDisplayEta(
     activeTrip,
-    allocatedRoute,
+    displayRoute,
     selectedStopId,
   );
   const activeBanner = resolveActiveBanner(activeTrip, routeNotices);
   const timelineStops = buildTimelineStops(
-    allocatedRoute,
+    displayRoute,
     activeTrip,
     selectedStopId,
   );
-  const mapStops = buildMapStops(allocatedRoute, activeTrip, selectedStopId);
-  const coveredPath = buildCoveredPath(allocatedRoute, activeTrip);
+  const mapStops = buildMapStops(displayRoute, activeTrip, selectedStopId);
+  const coveredPath = buildCoveredPath(displayRoute, activeTrip);
   const busMarker = buildBusMarker(activeTrip, allocatedBus?.code);
 
   const isTripRunning =
@@ -1080,7 +1163,7 @@ export function StudentPortal() {
               <BusLiveMap
                 borderless
                 stops={mapStops}
-                routePath={allocatedRoute.polyline}
+                routePath={displayRoute.polyline}
                 coveredPath={coveredPath}
                 bus={busMarker}
                 userLocation={userLocation}
@@ -1164,9 +1247,37 @@ export function StudentPortal() {
                 </span>
               </div>
 
+              {/* Single-Route Auto-Reversal Shift Toggle (Morning → Campus / Evening ← Return) */}
+              <div className="mt-3.5 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setTripShiftOverride('morning')}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-extrabold transition-colors ${
+                    effectiveDirection === 'to_college'
+                      ? 'bg-slate-950 text-[#f2c966] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-950'
+                  }`}
+                >
+                  <Sun size={13} aria-hidden="true" />
+                  <span>Morning → Campus</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTripShiftOverride('evening')}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-extrabold transition-colors ${
+                    effectiveDirection === 'from_college'
+                      ? 'bg-[#6c1d45] text-[#f2c966] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-950'
+                  }`}
+                >
+                  <Moon size={13} aria-hidden="true" />
+                  <span>Evening ← Return</span>
+                </button>
+              </div>
+
               {/* Compact Boarding Stop Picker (Allocated Route Stops Only) */}
-              {allocatedRoute.stops.length > 0 && (
-                <div className="mt-3.5">
+              {displayRoute.stops.length > 0 && (
+                <div className="mt-3">
                   <label
                     htmlFor="student-stop-select"
                     className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"
@@ -1180,7 +1291,7 @@ export function StudentPortal() {
                     onChange={(e) => handleStopChange(e.target.value)}
                     className="h-10 w-full rounded-xl border border-slate-200 bg-[#f5f8f7] px-3 text-xs font-bold text-slate-900 transition-colors focus:border-[#6c1d45] focus:bg-white focus:outline-none"
                   >
-                    {allocatedRoute.stops.map((stop) => (
+                    {displayRoute.stops.map((stop) => (
                       <option key={stop.stopId} value={stop.stopId}>
                         {stop.name} ({stop.scheduledTime})
                       </option>
@@ -1653,26 +1764,61 @@ export function StudentPortal() {
                       checked={localNotifications.routeChange}
                       onChange={(val) => handleToggleAlert('routeChange', val)}
                     />
+                    <TurnSignalToggle
+                      label="Email alerts (@psgitech.ac.in)"
+                      description={`Receive transport notices at ${session.email}.`}
+                      checked={localNotifications.emailAlerts ?? true}
+                      onChange={(val) => handleToggleAlert('emailAlerts', val)}
+                    />
+                    <TurnSignalToggle
+                      label="SMS alerts (Mobile)"
+                      description="Receive delay & breakdown SMS to your profile phone."
+                      checked={localNotifications.smsAlerts ?? true}
+                      onChange={(val) => handleToggleAlert('smsAlerts', val)}
+                    />
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleEnablePush()}
-                    className={`mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-extrabold transition-colors ${
-                      pushPermission === 'granted'
-                        ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                        : 'bg-slate-950 text-white hover:bg-slate-800'
-                    }`}
-                  >
-                    <Bell size={15} aria-hidden="true" />
-                    <span>
-                      {pushPermission === 'granted'
-                        ? 'Push Alerts Enabled'
-                        : pushPermission === 'denied'
-                          ? 'Notifications Blocked (Retry)'
-                          : 'Enable Push Alerts'}
+                  <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleEnablePush()}
+                      className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-extrabold transition-colors ${
+                        pushPermission === 'granted'
+                          ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'bg-slate-950 text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      <Bell size={15} aria-hidden="true" />
+                      <span>
+                        {pushPermission === 'granted'
+                          ? 'Web Push Active'
+                          : pushPermission === 'denied'
+                            ? 'Retry Push'
+                            : 'Enable Web Push'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleSendTestWebAlert}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-[#f5f8f7] px-4 text-xs font-extrabold text-slate-800 transition-colors hover:bg-slate-100"
+                    >
+                      <Mail size={14} className="text-[#6c1d45]" aria-hidden="true" />
+                      <span>Test Live Alert</span>
+                    </button>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-emerald-700">
+                      <Bell size={11} aria-hidden="true" /> Web Push
                     </span>
-                  </button>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#6c1d45]/10 px-2.5 py-0.5 text-[#6c1d45]">
+                      <Mail size={11} aria-hidden="true" /> Email
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
+                      <MessageSquare size={11} aria-hidden="true" /> SMS
+                    </span>
+                  </div>
 
                   {(routeNotices.length > 0 ||
                     routeNotifications.length > 0) && (

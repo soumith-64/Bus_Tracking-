@@ -7,6 +7,7 @@ import { motion, useAnimate, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRightLeft,
   Ban,
   BatteryCharging,
   Bus,
@@ -17,6 +18,7 @@ import {
   LogOut,
   MapPinOff,
   MessageSquare,
+  Moon,
   Navigation,
   Pause,
   Play,
@@ -25,15 +27,19 @@ import {
   Send,
   ShieldAlert,
   Square,
+  Sun,
   Wifi,
   WifiOff,
   Wrench,
 } from 'lucide-react';
 import {
+  fetchRoadRoute,
   haversineDistanceKm,
+  PSGITECH_CAMPUS,
   samplePointAlongPolyline,
   snapToRoute,
   type DelayReason,
+  type GeoPoint,
   type GrievanceCategory,
   type GrievancePriority,
   type PushLocationInput,
@@ -43,9 +49,11 @@ import {
 import {
   AppFooter,
   Brand,
+  BusLiveMap,
   BusRoadLoader,
   DelayBanner,
   EmptyGateState,
+  InstallAppButton,
   PageTransition,
   PrivacyNoteBanner,
   StatusBadge,
@@ -203,6 +211,9 @@ export function DriverPortal() {
     'Route GPS simulator ready'
   );
   const [lastGpsAccuracyM, setLastGpsAccuracyM] = useState<number | null>(null);
+  const [roadPolylineByKey, setRoadPolylineByKey] = useState<
+    Record<string, GeoPoint[]>
+  >({});
 
   const offlineQueue = useMemo(() => getOfflineGpsQueue(), []);
   const [queueSnapshot, setQueueSnapshot] = useState<OfflineQueueSnapshot>(() =>
@@ -451,7 +462,7 @@ export function DriverPortal() {
               haversineDistanceKm(routeOrigin, {
                 lat: latitude,
                 lng: longitude,
-              }) <= 50;
+              }) <= 150;
 
             if (!isNearCorridor) {
               setGpsSourceLabel('Route GPS simulator active (off-campus test)');
@@ -759,6 +770,74 @@ export function DriverPortal() {
       });
   }, [isEffectivelyOffline, offlineQueue, pushToast, sendQueuedItem]);
 
+  // Auto-snap assigned route polyline to real roads for live driver map view
+  useEffect(() => {
+    if (!assignedRoute || assignedRoute.stops.length < 2) return;
+    const cacheKey = `${assignedRoute.id}:${assignedRoute.direction}:${assignedRoute.stops.length}`;
+    if (roadPolylineByKey[cacheKey]) return;
+    if (assignedRoute.polyline.length > assignedRoute.stops.length + 2) return;
+
+    let cancelled = false;
+    void fetchRoadRoute(assignedRoute.stops.map((s) => s.location)).then((res) => {
+      if (cancelled || !res.snappedToRoads || res.polyline.length < 2) return;
+      setRoadPolylineByKey((prev) => ({ ...prev, [cacheKey]: res.polyline }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [assignedRoute, roadPolylineByKey]);
+
+  const driverMapPath = useMemo(() => {
+    if (!assignedRoute) return [];
+    const cacheKey = `${assignedRoute.id}:${assignedRoute.direction}:${assignedRoute.stops.length}`;
+    return roadPolylineByKey[cacheKey] ?? assignedRoute.polyline;
+  }, [assignedRoute, roadPolylineByKey]);
+
+  const driverMapStops = useMemo(() => {
+    if (!assignedRoute) return [];
+    return assignedRoute.stops.map((stop, idx) => {
+      const eta = activeTrip?.stopEtas.find((s) => s.stopId === stop.stopId);
+      return {
+        id: stop.stopId,
+        name: stop.name,
+        lat: stop.location.lat,
+        lng: stop.location.lng,
+        sequence: idx + 1,
+        passed: eta?.passed ?? false,
+        isNext: activeTrip?.nextStopIndex === idx,
+        etaMinutes: eta?.etaMinutes,
+      };
+    });
+  }, [assignedRoute, activeTrip]);
+
+  const driverBusMarker = useMemo(() => {
+    if (!activeTrip?.currentLocation) return null;
+    return {
+      id: activeTrip.id,
+      lat: activeTrip.currentLocation.lat,
+      lng: activeTrip.currentLocation.lng,
+      headingDeg: activeTrip.currentLocation.headingDeg,
+      speedKmh: activeTrip.currentLocation.speedKmh,
+      label: assignedBus?.code ?? assignedRoute?.code ?? 'BUS',
+      status: mapTripToBadgeStatus(activeTrip),
+    };
+  }, [activeTrip, assignedBus?.code, assignedRoute?.code]);
+
+  const handleReverseRouteShift = useCallback(() => {
+    if (!assignedRoute) return;
+    const reversed = store.reverseRouteDirection(assignedRoute.id);
+    if (reversed) {
+      pushToast({
+        title:
+          reversed.direction === 'from_college'
+            ? 'Switched to Evening Return (Reversed)'
+            : 'Switched to Morning (To PSG iTech)',
+        body: `${reversed.code} stops reversed automatically — no separate return route needed.`,
+        severity: 'info',
+      });
+    }
+  }, [assignedRoute, pushToast, store]);
+
   if (!ready) {
     return (
       <BusRoadLoader
@@ -830,6 +909,8 @@ export function DriverPortal() {
               />
               {isGpsSharingLive ? 'GPS Live' : 'GPS Off'}
             </span>
+
+            <InstallAppButton compact />
 
             <button
               type="button"
@@ -1091,7 +1172,83 @@ export function DriverPortal() {
                 })}
               </select>
             </div>
+
+            {assignedRoute && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-4 py-3">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <span
+                    className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl ${
+                      assignedRoute.direction === 'from_college'
+                        ? 'bg-[#6c1d45] text-[#f2c966]'
+                        : 'bg-slate-950 text-[#f2c966]'
+                    }`}
+                  >
+                    {assignedRoute.direction === 'from_college' ? (
+                      <Moon className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Sun className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </span>
+                  <div>
+                    <p className="font-extrabold text-slate-950">
+                      {assignedRoute.direction === 'from_college'
+                        ? 'Evening Return Shift (Auto-Reversed)'
+                        : 'Morning Pickup Shift (To PSG iTech)'}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {assignedRoute.stops[0]?.name ?? 'Start'} →{' '}
+                      {assignedRoute.stops[assignedRoute.stops.length - 1]?.name ?? 'End'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleReverseRouteShift}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-[#6c1d45] ring-1 ring-slate-200 transition-colors hover:bg-[#6c1d45] hover:text-white"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  {assignedRoute.direction === 'from_college'
+                    ? 'Switch to Morning'
+                    : 'Reverse for Evening Return'}
+                </button>
+              </div>
+            )}
           </section>
+
+          {/* Live Bus Route Map for Driver / Conductor */}
+          {assignedRoute && (
+            <section className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+                    Real-Time Bus Location
+                  </p>
+                  <h2 className="mt-0.5 text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                    {assignedBus?.code ?? assignedRoute.code} Live Route Map
+                  </h2>
+                </div>
+                <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
+                  {assignedRoute.direction === 'from_college'
+                    ? 'Evening ← Return'
+                    : 'Morning → Campus'}
+                </span>
+              </div>
+              <BusLiveMap
+                stops={driverMapStops}
+                routePath={driverMapPath}
+                bus={driverBusMarker}
+                center={
+                  driverBusMarker
+                    ? { lat: driverBusMarker.lat, lng: driverBusMarker.lng }
+                    : assignedRoute.stops[0]?.location ?? PSGITECH_CAMPUS
+                }
+                followBus={Boolean(driverBusMarker)}
+                routeColor="#6c1d45"
+                heightClassName="h-[320px]"
+                ariaLabel={`Live map for ${assignedRoute.name}`}
+              />
+            </section>
+          )}
 
           {/* Oversized Primary Driver Trip Controls */}
           <section className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">

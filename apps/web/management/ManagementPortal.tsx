@@ -24,6 +24,7 @@ import {
   Brand,
   BusLiveMap,
   BusRoadLoader,
+  InstallAppButton,
   PageTransition,
   StatusBadge,
 } from '@bus-track/ui';
@@ -271,6 +272,8 @@ export function ManagementPortal() {
                 </Link>
               ))}
             </nav>
+
+            <InstallAppButton compact />
 
             <button
               type="button"

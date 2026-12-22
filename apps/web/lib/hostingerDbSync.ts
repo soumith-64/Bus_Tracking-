@@ -196,6 +196,12 @@ export function createHostingerSyncedStore(
       return saved;
     },
 
+    reverseRouteDirection(routeId: string): BusRoute | null {
+      const saved = base.reverseRouteDirection(routeId);
+      pushMutation('reverseRouteDirection', { routeId });
+      return saved;
+    },
+
     deleteRoute(routeId: string): void {
       base.deleteRoute(routeId);
       pushMutation('deleteRoute', { routeId });
@@ -376,6 +382,12 @@ export function createHostingerSyncedStore(
     clearAllData() {
       const fresh = base.clearAllData();
       pushMutation('clearAllData', {});
+      return fresh;
+    },
+
+    seedPsgitechFleet() {
+      const fresh = base.seedPsgitechFleet();
+      pushMutation('seedPsgitechFleet', {});
       return fresh;
     },
   };

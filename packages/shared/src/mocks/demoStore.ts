@@ -49,6 +49,10 @@ import {
   DEMO_DRIVERS,
   DEMO_ROUTES,
 } from './seedData.js';
+import {
+  createPsgitechInitialState,
+  reverseRouteForReturn,
+} from './psgitechFleet.js';
 
 export const DEMO_STORAGE_KEY = 'psgitech-bus-state-v2';
 export const DEMO_BROADCAST_CHANNEL = 'psgitech-bus-sync-v2';
@@ -101,6 +105,7 @@ export interface DemoStore {
   ): Notice;
   deleteNotice(noticeId: string): void;
   upsertRoute(route: BusRoute): BusRoute;
+  reverseRouteDirection(routeId: string): BusRoute | null;
   deleteRoute(routeId: string): void;
   upsertBus(bus: Bus): Bus;
   deleteBus(busId: string): void;
@@ -176,6 +181,7 @@ export interface DemoStore {
     adminNote?: string
   ): BusChangeRequest | null;
   clearAllData(): DemoStoreState;
+  seedPsgitechFleet(): DemoStoreState;
   verifyParentCode(rawCode: string): ParentLink | null;
   generateParentCode(
     studentUid: string,
@@ -1383,6 +1389,46 @@ export function createDemoStore(
       const fresh = createEmptyAppState();
       commit(fresh);
       return state;
+    },
+
+    seedPsgitechFleet(): DemoStoreState {
+      const fresh = createPsgitechInitialState();
+      commit(fresh);
+      return state;
+    },
+
+    reverseRouteDirection(routeId: string): BusRoute | null {
+      const target = state.routes.find((r) => r.id === routeId);
+      if (!target) return null;
+      const reversed = reverseRouteForReturn(target);
+      const nextRoutes = state.routes.map((r) =>
+        r.id === routeId ? reversed : r
+      );
+      const nowTs = Date.now();
+      const nextTrips = state.trips.map((t) => {
+        if (t.routeId !== routeId || !t.currentLocation) return t;
+        const eta = computeStopEtas({
+          route: reversed,
+          currentLocation: t.currentLocation,
+          activeDelayMinutes: t.activeDelayMinutes,
+          nowTs,
+        });
+        return {
+          ...t,
+          lastPassedStopIndex: eta.lastPassedStopIndex,
+          nextStopIndex: eta.nextStopIndex,
+          stopEtas: eta.stopEtas,
+          reachedCollege: eta.reachedCollege,
+          offRoute: eta.snap.offRoute,
+          updatedAt: nowTs,
+        };
+      });
+      commit({
+        ...state,
+        routes: nextRoutes,
+        trips: nextTrips,
+      });
+      return reversed;
     },
 
     destroy(): void {

@@ -97,6 +97,17 @@ export function createFirestoreSyncedStore(
     subscribe: (listener) => base.subscribe(listener),
     hydrateFromRemote: (partial) => base.hydrateFromRemote(partial),
     resetDemoData: () => base.resetDemoData(),
+    seedPsgitechFleet: () => base.seedPsgitechFleet(),
+    reverseRouteDirection: (routeId) => {
+      const reversed = base.reverseRouteDirection(routeId);
+      if (reversed) {
+        safeWrite(
+          'reverse route',
+          setDoc(doc(db, 'routes', reversed.id), stripUndefined(reversed), { merge: true })
+        );
+      }
+      return reversed;
+    },
     getStudentAllocation: (email) => base.getStudentAllocation(email),
     verifyParentCode: (rawCode) => base.verifyParentCode(rawCode),
     markNotificationRead: (id) => base.markNotificationRead(id),

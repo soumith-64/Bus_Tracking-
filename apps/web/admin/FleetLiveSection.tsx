@@ -13,6 +13,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import {
+  fetchRoadRoute,
   PSGITECH_CAMPUS,
   type Bus,
   type BusRoute,
@@ -58,6 +59,9 @@ export function FleetLiveSection({
   const [selectedRouteId, setSelectedRouteId] = useState<string>(
     routes[0]?.id ?? ''
   );
+  const [roadPolylineByKey, setRoadPolylineByKey] = useState<
+    Record<string, GeoPoint[]>
+  >({});
 
   useEffect(() => {
     if (routes.length > 0 && !routes.some((r) => r.id === selectedRouteId)) {
@@ -92,6 +96,31 @@ export function FleetLiveSection({
     () => routes[selectedRouteIndex] ?? null,
     [routes, selectedRouteIndex]
   );
+
+  // Snap straight stop-to-stop routes to real Coimbatore highways automatically
+  useEffect(() => {
+    if (!selectedRoute || selectedRoute.stops.length < 2) return;
+    const cacheKey = `${selectedRoute.id}:${selectedRoute.direction}:${selectedRoute.stops.length}`;
+    if (roadPolylineByKey[cacheKey]) return;
+    if (selectedRoute.polyline.length > selectedRoute.stops.length + 2) return;
+
+    let cancelled = false;
+    void fetchRoadRoute(selectedRoute.stops.map((s) => s.location)).then(
+      (res) => {
+        if (cancelled || !res.snappedToRoads || res.polyline.length < 2) return;
+        setRoadPolylineByKey((prev) => ({ ...prev, [cacheKey]: res.polyline }));
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRoute, roadPolylineByKey]);
+
+  const selectedRoutePath = useMemo(() => {
+    if (!selectedRoute) return [];
+    const cacheKey = `${selectedRoute.id}:${selectedRoute.direction}:${selectedRoute.stops.length}`;
+    return roadPolylineByKey[cacheKey] ?? selectedRoute.polyline;
+  }, [selectedRoute, roadPolylineByKey]);
 
   const selectedRouteColor =
     ROUTE_ACCENT_COLORS[selectedRouteIndex % ROUTE_ACCENT_COLORS.length] ?? '#059669';
@@ -266,7 +295,7 @@ export function FleetLiveSection({
             <BusLiveMap
               key={selectedRoute?.id ?? 'fleet-default'}
               stops={mapStops}
-              routePath={selectedRoute?.polyline ?? []}
+              routePath={selectedRoutePath}
               bus={busMarker}
               buses={otherActiveBusMarkers}
               userLocation={userLocation}
