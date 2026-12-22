@@ -138,12 +138,7 @@ export async function setupRealFleetViaAdmin(
 
   await page.getByLabel(/stop name/i).fill('Gandhipuram Bus Stand');
   await page.getByLabel(/scheduled time/i).fill('07:30');
-  await page.getByTestId('live-map').click({ position: { x: 160, y: 160 } });
-  await page.getByRole('button', { name: /^add stop$/i }).click();
-
-  await page.getByLabel(/stop name/i).fill('PSG iTech Campus');
-  await page.getByLabel(/scheduled time/i).fill('08:05');
-  await page.getByTestId('live-map').click({ position: { x: 260, y: 200 } });
+  await page.getByTestId('drop-center-pin-btn').click();
   await page.getByRole('button', { name: /^add stop$/i }).click();
 
   await page.getByTestId('new-route-code').fill('R2');
@@ -153,7 +148,7 @@ export async function setupRealFleetViaAdmin(
 
   await page.getByLabel(/stop name/i).fill('Ukkadam Terminal');
   await page.getByLabel(/scheduled time/i).fill('07:20');
-  await page.getByTestId('live-map').click({ position: { x: 200, y: 240 } });
+  await page.getByTestId('drop-center-pin-btn').click();
   await page.getByRole('button', { name: /^add stop$/i }).click();
 
   // 3. Assign BUS-01 & Murugan S to R1

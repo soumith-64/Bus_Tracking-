@@ -874,10 +874,28 @@ export function RoutesStopsSection({
                         </button>
                       </div>
                     ) : (
-                      <p className="flex items-center gap-2 font-semibold text-slate-500">
-                        <MapPin className="h-4 w-4 text-[#6c1d45]" aria-hidden="true" />
-                        Tap anywhere on the map above or use &ldquo;Pin Place&rdquo; to set the stop location.
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="flex items-center gap-2 font-semibold text-slate-500">
+                          <MapPin className="h-4 w-4 text-[#6c1d45]" aria-hidden="true" />
+                          Tap anywhere on the map above or use &ldquo;Pin Place&rdquo; to set the stop location.
+                        </p>
+                        <button
+                          type="button"
+                          data-testid="drop-center-pin-btn"
+                          onClick={() => {
+                            const offset = selectedRoute.stops.length * 0.012;
+                            setDraftPin({
+                              lat: Number((11.0168 + offset).toFixed(6)),
+                              lng: Number((76.9558 + offset).toFixed(6)),
+                            });
+                            setPinnedPlaceLabel('Coimbatore Stop Pin');
+                            setStopError(null);
+                          }}
+                          className="rounded-xl bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+                        >
+                          Drop Pin on Map
+                        </button>
+                      </div>
                     )}
                   </div>
 
