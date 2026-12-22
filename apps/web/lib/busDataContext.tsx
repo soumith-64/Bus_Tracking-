@@ -10,8 +10,10 @@ import React, {
   useState,
 } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut as fbSignOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
@@ -26,6 +28,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  createDemoStore,
   DEFAULT_NOTIFICATION_PREFERENCES,
   getDemoStore,
   isPsgCollegeEmail,
@@ -186,7 +189,15 @@ function readStoredSession(): SessionInfo | null {
 const BusDataContext = createContext<BusDataContextValue | null>(null);
 
 export function BusDataProvider({ children }: { children: React.ReactNode }) {
-  const baseStore = useMemo(() => getDemoStore(), []);
+  const isDemoMode = isDemoModeEnabled();
+  // In live Firebase mode, never load stale localStorage data — Cloud Firestore is the single source of truth
+  const baseStore = useMemo(
+    () =>
+      isDemoMode
+        ? getDemoStore()
+        : createDemoStore({ persist: false, startEmpty: true }),
+    [isDemoMode]
+  );
   const [state, setState] = useState<DemoStoreState>(() => baseStore.getState());
   const [ready, setReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
@@ -196,7 +207,6 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
   const [firebaseConnected, setFirebaseConnected] = useState(false);
   const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const isDemoMode = isDemoModeEnabled();
 
   const authCtxRef = useRef<{ uid: string | null; email: string | null; role: UserRole | null }>({
     uid: null,
@@ -411,6 +421,16 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
 
     if (fb && !isDemoMode) {
       setFirebaseConnected(true);
+
+      // Complete Google Sign-In redirect on mobile browsers (iOS Safari / Private mode)
+      void getRedirectResult(fb.auth)
+        .then((cred) => {
+          if (cred?.user) {
+            return hydrateFirebaseUser(cred.user);
+          }
+          return null;
+        })
+        .catch(() => undefined);
 
       // Automatically complete Firebase Email Link sign-in if returning from college inbox
       if (isReturningEmailLink()) {
@@ -755,6 +775,18 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       }
       return { ok: true, role: info.role };
     } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      // Mobile browsers / Private mode may block popups — seamlessly fall back to redirect
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(fb.auth, fb.googleProvider);
+        return { ok: false, error: 'Redirecting to Google Sign-In...' };
+      }
       return {
         ok: false,
         error:

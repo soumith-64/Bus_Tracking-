@@ -242,131 +242,143 @@ export default function HomePage() {
                 </div>
               </div>
             ) : (
-              <form
-                onSubmit={(e) => void handleCollegeSignIn(e)}
-                noValidate
-                className="mt-6 space-y-4"
-              >
-                {firebaseConnected && needsEmailLinkConfirmation && (
-                  <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
-                    Confirm your @psgitech.ac.in email address to complete your sign-in link.
-                  </p>
-                )}
-
-                <label className="block text-sm font-bold text-slate-900">
-                  College email
-                  <span className="mt-2 flex h-[52px] items-center gap-3 rounded-2xl border border-slate-200 px-4 focus-within:border-emerald-500">
-                    <Mail size={18} className="text-slate-400" aria-hidden="true" />
-                    <input
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        if (error) setError(null);
-                      }}
-                      placeholder="rollno@psgitech.ac.in"
-                      data-testid="college-email-input"
-                      className="h-full flex-1 bg-transparent text-sm outline-none"
-                    />
-                  </span>
-                </label>
-
-                <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    data-testid="remember-me-checkbox"
-                    className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
-                  />
-                  Remember me
-                </label>
-
-                {error && (
-                  <p
-                    role="alert"
-                    className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700"
-                  >
-                    {error}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  data-testid="college-signin-submit"
-                  className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-sm font-bold text-white shadow-lg shadow-emerald-700/20 transition-colors hover:bg-emerald-700 disabled:opacity-60"
-                >
-                  {authLoading
-                    ? 'Sending sign-in link...'
-                    : firebaseConnected
-                    ? needsEmailLinkConfirmation
-                      ? 'Confirm & Sign In'
-                      : 'Send Email Sign-In Link'
-                    : 'Continue'}
-                  <ArrowRight size={17} aria-hidden="true" />
-                </button>
-
+              <div className="mt-6 space-y-4">
                 {firebaseConnected && !needsEmailLinkConfirmation && (
-                  <button
-                    type="button"
-                    disabled={authLoading}
-                    onClick={() => void handleGoogleSignIn()}
-                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-50 disabled:opacity-60"
-                  >
-                    <ShieldCheck size={17} className="text-[#6c1d45]" aria-hidden="true" />
-                    Sign in with PSGiTech Google (@psgitech.ac.in)
-                  </button>
+                  <div className="space-y-3">
+                    <button
+                      type="button"
+                      disabled={authLoading}
+                      onClick={() => void handleGoogleSignIn()}
+                      data-testid="google-signin-btn"
+                      className="flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-slate-950 px-5 text-sm font-bold text-white shadow-lg shadow-slate-900/20 transition-colors hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      <ShieldCheck size={18} className="text-[#f2c966]" aria-hidden="true" />
+                      {authLoading
+                        ? 'Connecting to Google...'
+                        : 'Continue with PSGiTech Google (@psgitech.ac.in)'}
+                    </button>
+                    <div className="flex items-center gap-3 text-[11px] font-bold uppercase tracking-widest text-slate-400">
+                      <span className="h-px flex-1 bg-slate-200" />
+                      <span>or sign in via email link</span>
+                      <span className="h-px flex-1 bg-slate-200" />
+                    </div>
+                  </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs font-semibold text-slate-500">
+                <form
+                  onSubmit={(e) => void handleCollegeSignIn(e)}
+                  noValidate
+                  className="space-y-4"
+                >
+                  {firebaseConnected && needsEmailLinkConfirmation && (
+                    <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
+                      Confirm your @psgitech.ac.in email address to complete your sign-in link.
+                    </p>
+                  )}
+
+                  <label className="block text-sm font-bold text-slate-900">
+                    College email
+                    <span className="mt-2 flex h-[52px] items-center gap-3 rounded-2xl border border-slate-200 px-4 focus-within:border-emerald-500">
+                      <Mail size={18} className="text-slate-400" aria-hidden="true" />
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          if (error) setError(null);
+                        }}
+                        placeholder="rollno@psgitech.ac.in"
+                        data-testid="college-email-input"
+                        className="h-full flex-1 bg-transparent text-sm outline-none"
+                      />
+                    </span>
+                  </label>
+
+                  <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      data-testid="remember-me-checkbox"
+                      className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                    />
+                    Remember me
+                  </label>
+
+                  {error && (
+                    <p
+                      role="alert"
+                      className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700"
+                    >
+                      {error}
+                    </p>
+                  )}
+
                   <button
-                    type="button"
-                    onClick={() => {
-                      setEmail('admin@psgitech.ac.in');
-                      setError(null);
-                    }}
-                    className="hover:text-[#6c1d45]"
+                    type="submit"
+                    disabled={authLoading}
+                    data-testid="college-signin-submit"
+                    className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-sm font-bold text-white shadow-lg shadow-emerald-700/20 transition-colors hover:bg-emerald-700 disabled:opacity-60"
                   >
-                    Admin
+                    {authLoading
+                      ? 'Sending sign-in link...'
+                      : firebaseConnected
+                      ? needsEmailLinkConfirmation
+                        ? 'Confirm & Sign In'
+                        : 'Send Email Sign-In Link'
+                      : 'Continue'}
+                    <ArrowRight size={17} aria-hidden="true" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmail('management@psgitech.ac.in');
-                      setError(null);
-                    }}
-                    className="hover:text-[#6c1d45]"
-                  >
-                    Management
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmail('driver1@psgitech.ac.in');
-                      setError(null);
-                    }}
-                    className="hover:text-[#6c1d45]"
-                  >
-                    Driver
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmail('conductor1@psgitech.ac.in');
-                      setError(null);
-                    }}
-                    className="hover:text-[#6c1d45]"
-                  >
-                    Conductor
-                  </button>
-                  <Link href="/privacy" className="hover:text-emerald-700">
-                    Privacy
-                  </Link>
-                </div>
-              </form>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs font-semibold text-slate-500">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmail('admin@psgitech.ac.in');
+                        setError(null);
+                      }}
+                      className="hover:text-[#6c1d45]"
+                    >
+                      Admin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmail('management@psgitech.ac.in');
+                        setError(null);
+                      }}
+                      className="hover:text-[#6c1d45]"
+                    >
+                      Management
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmail('driver1@psgitech.ac.in');
+                        setError(null);
+                      }}
+                      className="hover:text-[#6c1d45]"
+                    >
+                      Driver
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmail('conductor1@psgitech.ac.in');
+                        setError(null);
+                      }}
+                      className="hover:text-[#6c1d45]"
+                    >
+                      Conductor
+                    </button>
+                    <Link href="/privacy" className="hover:text-emerald-700">
+                      Privacy
+                    </Link>
+                  </div>
+                </form>
+              </div>
             )
           ) : (
             <form onSubmit={handleParentJoin} className="mt-6 space-y-4">
