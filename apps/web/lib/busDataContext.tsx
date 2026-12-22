@@ -18,39 +18,20 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
-  arrayUnion,
-  collection,
-  doc,
-  getDoc,
-  onSnapshot,
-  query,
-  setDoc,
-  where,
-} from 'firebase/firestore';
-import {
   createDemoStore,
   DEFAULT_NOTIFICATION_PREFERENCES,
   getDemoStore,
   isPsgCollegeEmail,
-  type Bus,
-  type BusChangeRequest,
-  type BusRoute,
   type DemoStore,
   type DemoStoreState,
   type DriverProfile,
   type GeoPoint,
-  type Grievance,
-  type Notice,
-  type ParentLink,
-  type StudentBusAllocation,
-  type Trip,
   type UserProfile,
   type UserRole,
 } from '@bus-track/shared';
 import {
   completeCollegeEmailLinkSignIn,
   EMAIL_LINK_STORAGE_KEY,
-  getFcmWebToken,
   getFirebaseClient,
   isDemoModeEnabled,
   isReturningEmailLink,
@@ -58,10 +39,10 @@ import {
   signInCollegeWithPassword,
 } from './firebase';
 import {
-  allocationDocId,
-  createFirestoreSyncedStore,
-  stripUndefined,
-} from './firestoreSync';
+  createHostingerSyncedStore,
+  fetchHostingerDbState,
+  sendHostingerMutation,
+} from './hostingerDbSync';
 
 export interface ToastItem {
   id: string;
@@ -119,6 +100,7 @@ export interface BusDataContextValue {
 }
 
 const SESSION_KEY = 'psgitech-session-v2';
+const HOSTINGER_POLL_MS = 2500;
 
 function deriveNameFromEmail(email: string): string {
   const local = email.split('@')[0] ?? 'User';
@@ -196,7 +178,7 @@ const BusDataContext = createContext<BusDataContextValue | null>(null);
 
 export function BusDataProvider({ children }: { children: React.ReactNode }) {
   const isDemoMode = isDemoModeEnabled();
-  // In live Firebase mode, never load stale localStorage data — Cloud Firestore is the single source of truth
+  // In live mode (Hostinger DB + Firebase Auth), server disk is the single source of truth
   const baseStore = useMemo(
     () =>
       isDemoMode
@@ -211,19 +193,9 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [userLocation, setUserLocation] = useState<GeoPoint | null>(null);
   const [firebaseConnected, setFirebaseConnected] = useState(false);
-  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const authCtxRef = useRef<{ uid: string | null; email: string | null; role: UserRole | null }>({
-    uid: null,
-    email: null,
-    role: null,
-  });
-  authCtxRef.current = {
-    uid: firebaseUid,
-    email: session?.email ?? null,
-    role: session?.role ?? null,
-  };
+  const lastServerUpdatedAtRef = useRef<number>(0);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -247,24 +219,49 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  // Wrap baseStore with bidirectional Cloud Firestore sync when Firebase is configured
-  const store = useMemo<DemoStore>(() => {
+  const getFirebaseIdToken = useCallback(async (): Promise<string | null> => {
     const fb = getFirebaseClient();
-    if (fb && !isDemoMode) {
-      return createFirestoreSyncedStore(baseStore, fb.db, () => authCtxRef.current, {
-        onError: (action, err) => {
-          const message =
-            err instanceof Error ? err.message : 'Check Firestore permissions.';
+    const user = fb?.auth.currentUser;
+    if (!user) return null;
+    try {
+      return await user.getIdToken();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Wrap baseStore with Hostinger persistent Server DB (/api/db/mutate) when live
+  const store = useMemo<DemoStore>(() => {
+    if (!isDemoMode) {
+      return createHostingerSyncedStore(baseStore, {
+        getIdToken: getFirebaseIdToken,
+        onError: (action, message) => {
           pushToast({
-            title: `Cloud sync issue (${action})`,
+            title: `Save failed (${action})`,
             body: message,
-            severity: 'delay',
+            severity: 'alert',
           });
         },
       });
     }
     return baseStore;
-  }, [baseStore, isDemoMode, pushToast]);
+  }, [baseStore, getFirebaseIdToken, isDemoMode, pushToast]);
+
+  const pullLatestHostingerDb = useCallback(
+    async (forceFull = false) => {
+      if (isDemoMode) return;
+      const since = forceFull ? 0 : lastServerUpdatedAtRef.current;
+      const res = await fetchHostingerDbState(since);
+      if (!res) return;
+      if (!res.unchanged && res.state) {
+        lastServerUpdatedAtRef.current = res.state.updatedAt;
+        baseStore.hydrateFromRemote(res.state);
+      } else if (res.unchanged) {
+        lastServerUpdatedAtRef.current = res.updatedAt;
+      }
+    },
+    [baseStore, isDemoMode]
+  );
 
   const refreshUserLocation = useCallback(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
@@ -293,7 +290,7 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Sync Firebase User -> /users/{uid} Firestore profile & resolved role
+  // Hydrate Firebase Auth user and register them inside Hostinger's persistent DB
   const hydrateFirebaseUser = useCallback(
     async (fbUser: FirebaseUser): Promise<SessionInfo | null> => {
       const fb = getFirebaseClient();
@@ -304,7 +301,6 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
           await fbSignOut(fb.auth).catch(() => undefined);
         }
         setSession(null);
-        setFirebaseUid(null);
         pushToast({
           title: 'College email required',
           body: 'Only verified @psgitech.ac.in accounts are permitted.',
@@ -313,89 +309,49 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
 
-      let storedRole: UserRole | undefined;
-      let storedName: string | undefined;
+      // Ensure latest Hostinger DB is loaded before resolving driver/user roles
+      await pullLatestHostingerDb(true);
 
-      if (fb) {
-        try {
-          const idToken = await fbUser.getIdTokenResult();
-          if (
-            typeof idToken.claims.role === 'string' &&
-            ['student', 'parent', 'driver', 'admin', 'management'].includes(
-              idToken.claims.role
-            )
-          ) {
-            storedRole = idToken.claims.role as UserRole;
-          }
-        } catch {
-          // ignore claims fetch errors
-        }
+      const displayName =
+        fbUser.displayName?.trim() || deriveNameFromEmail(email);
 
-        try {
-          const userRef = doc(fb.db, 'users', fbUser.uid);
-          const snap = await getDoc(userRef);
-          if (snap.exists()) {
-            const data = snap.data() as Partial<UserProfile>;
-            if (data.role) storedRole = data.role;
-            if (data.name) storedName = data.name;
-          } else {
-            const role = resolveRoleForEmail(
-              email,
-              baseStore.getState().drivers,
-              storedRole
-            );
-            const displayName =
-              fbUser.displayName?.trim() || deriveNameFromEmail(email);
-            const newProfile: UserProfile = {
-              uid: fbUser.uid,
-              role,
-              name: displayName,
-              email,
-              routeId: null,
-              stopId: null,
-              notifications: { ...DEFAULT_NOTIFICATION_PREFERENCES },
-              locale: 'en',
-              createdAt: Date.now(),
-              isDemo: false,
-            };
-            // Firestore rules allow self-creating student profile; admin/management can write own
-            await setDoc(
-              userRef,
-              stripUndefined({
-                ...newProfile,
-                updatedAt: Date.now(),
-              }),
-              { merge: true }
-            ).catch(() => undefined);
-            storedRole = role;
-            storedName = displayName;
-          }
-        } catch {
-          // Fall back to email-derived role if Firestore profile read is blocked
-        }
+      // Persist signed-in user in Hostinger DB so Admin sees registered students immediately
+      const regRes = await sendHostingerMutation(
+        'registerUser',
+        { uid: fbUser.uid, email, name: displayName },
+        async () => fbUser.getIdToken().catch(() => null)
+      );
+      if (regRes.ok) {
+        lastServerUpdatedAtRef.current = regRes.state.updatedAt;
+        baseStore.hydrateFromRemote(regRes.state);
       }
+
+      const freshState = baseStore.getState();
+      const existingProfile = freshState.users.find(
+        (u) => u.uid === fbUser.uid || u.email?.toLowerCase() === email
+      );
 
       const role = resolveRoleForEmail(
         email,
-        baseStore.getState().drivers,
-        storedRole
+        freshState.drivers,
+        existingProfile?.role
       );
+
       const info: SessionInfo = {
         uid: fbUser.uid,
         email,
-        name: storedName || fbUser.displayName?.trim() || deriveNameFromEmail(email),
+        name: existingProfile?.name || displayName,
         role,
         rememberMe: true,
         verifiedViaFirebase: true,
       };
-      setFirebaseUid(fbUser.uid);
       persistSession(info);
       return info;
     },
-    [baseStore, persistSession, pushToast]
+    [baseStore, persistSession, pullLatestHostingerDb, pushToast]
   );
 
-  // Initial mount: subscribe to baseStore, restore session / Firebase Auth, and handle incoming Email Link
+  // Initial mount: hydrate Hostinger DB, subscribe to Firebase Auth, and start live polling
   useEffect(() => {
     setState(baseStore.getState());
     const unsubDemo = baseStore.subscribe((next) => {
@@ -427,6 +383,9 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
 
     if (fb && !isDemoMode) {
       setFirebaseConnected(true);
+
+      // Load full Hostinger persistent DB right away (even for Parent invite-code visitors)
+      void pullLatestHostingerDb(true);
 
       // Complete Google Sign-In redirect on mobile browsers (iOS Safari / Private mode)
       void getRedirectResult(fb.auth)
@@ -460,7 +419,6 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
             })
             .finally(() => setAuthLoading(false));
         } else {
-          // Opened magic link on a different browser/device: ask user to confirm their @psgitech.ac.in email
           setNeedsEmailLinkConfirmation(true);
         }
       }
@@ -469,18 +427,37 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
         if (fbUser) {
           void hydrateFirebaseUser(fbUser).finally(() => setReady(true));
         } else {
-          setFirebaseUid(null);
-          // Allow read-only parent invite sessions to remain if explicitly set
           const restored = readStoredSession();
           if (restored && restored.role === 'parent') {
             setSession(restored);
           } else {
             setSession(null);
           }
-          setReady(true);
+          void pullLatestHostingerDb(true).finally(() => setReady(true));
         }
       });
       unsubs.push(unsubAuth);
+
+      // Live cross-device polling from Hostinger DB (laptop <-> iPhone <-> driver phone)
+      const pollTimer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          void pullLatestHostingerDb(false);
+        }
+      }, HOSTINGER_POLL_MS);
+
+      const handleFocusOrVisible = () => {
+        if (document.visibilityState === 'visible') {
+          void pullLatestHostingerDb(false);
+        }
+      };
+      window.addEventListener('focus', handleFocusOrVisible);
+      document.addEventListener('visibilitychange', handleFocusOrVisible);
+
+      unsubs.push(() => {
+        window.clearInterval(pollTimer);
+        window.removeEventListener('focus', handleFocusOrVisible);
+        document.removeEventListener('visibilitychange', handleFocusOrVisible);
+      });
     } else {
       const restored = readStoredSession();
       if (restored) {
@@ -501,114 +478,14 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
         unsub();
       }
     };
-  }, [baseStore, hydrateFirebaseUser, isDemoMode, pushToast, refreshUserLocation]);
-
-  // Real-time Cloud Firestore collection listeners once authenticated
-  useEffect(() => {
-    const fb = getFirebaseClient();
-    if (!fb || isDemoMode || !firebaseUid || !session) return;
-
-    const unsubs: Array<() => void> = [];
-    const role = session.role;
-    const emailLower = session.email.trim().toLowerCase();
-
-    const watchCollection = <T,>(
-      colName:
-        | 'routes'
-        | 'buses'
-        | 'drivers'
-        | 'trips'
-        | 'notices'
-        | 'allocations'
-        | 'busChangeRequests'
-        | 'grievances'
-        | 'parentLinks'
-        | 'users',
-      q = query(collection(fb.db, colName))
-    ) => {
-      const unsub = onSnapshot(
-        q,
-        (snap) => {
-          const docs = snap.docs.map(
-            (d) => ({ id: d.id, ...(d.data() as object) }) as T
-          );
-          baseStore.hydrateFromRemote({ [colName]: docs } as Partial<DemoStoreState>);
-        },
-        () => undefined
-      );
-      unsubs.push(unsub);
-    };
-
-    // Core shared live collections
-    watchCollection<BusRoute>('routes');
-    watchCollection<Bus>('buses');
-    watchCollection<Trip>('trips');
-    watchCollection<Notice>('notices');
-
-    if (role === 'admin' || role === 'management') {
-      watchCollection<DriverProfile>('drivers');
-      watchCollection<StudentBusAllocation>('allocations');
-      watchCollection<BusChangeRequest>('busChangeRequests');
-      watchCollection<Grievance>('grievances');
-      watchCollection<ParentLink>('parentLinks');
-      watchCollection<UserProfile>('users');
-    } else if (role === 'driver') {
-      watchCollection<DriverProfile>('drivers');
-      watchCollection<StudentBusAllocation>('allocations');
-      watchCollection<Grievance>(
-        'grievances',
-        query(collection(fb.db, 'grievances'), where('submittedByEmail', '==', emailLower))
-      );
-    } else if (role === 'student') {
-      // Student listens strictly to their own allocation, requests, grievances, parentLinks, and profile doc
-      const allocRef = doc(fb.db, 'allocations', allocationDocId(emailLower));
-      unsubs.push(
-        onSnapshot(
-          allocRef,
-          (snap) => {
-            const list: StudentBusAllocation[] = snap.exists()
-              ? [snap.data() as StudentBusAllocation]
-              : [];
-            baseStore.hydrateFromRemote({ allocations: list });
-          },
-          () => undefined
-        )
-      );
-
-      watchCollection<BusChangeRequest>(
-        'busChangeRequests',
-        query(collection(fb.db, 'busChangeRequests'), where('studentEmail', '==', emailLower))
-      );
-      watchCollection<Grievance>(
-        'grievances',
-        query(collection(fb.db, 'grievances'), where('submittedByEmail', '==', emailLower))
-      );
-      watchCollection<ParentLink>(
-        'parentLinks',
-        query(collection(fb.db, 'parentLinks'), where('studentUid', '==', firebaseUid))
-      );
-
-      const userRef = doc(fb.db, 'users', firebaseUid);
-      unsubs.push(
-        onSnapshot(
-          userRef,
-          (snap) => {
-            if (snap.exists()) {
-              const profile = { uid: snap.id, ...(snap.data() as object) } as UserProfile;
-              baseStore.hydrateFromRemote({ users: [profile] });
-            }
-          },
-          () => undefined
-        )
-      );
-    }
-
-    return () => {
-      for (const unsub of unsubs) {
-        unsub();
-      }
-    };
-  }, [baseStore, firebaseUid, isDemoMode, session]);
+  }, [
+    baseStore,
+    hydrateFirebaseUser,
+    isDemoMode,
+    pullLatestHostingerDb,
+    pushToast,
+    refreshUserLocation,
+  ]);
 
   const currentUser = useMemo<UserProfile | null>(() => {
     if (!session) return null;
@@ -833,7 +710,6 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: string }).code)
           : '';
-      // Mobile browsers / Private mode may block popups — seamlessly fall back to redirect
       if (
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
@@ -859,7 +735,6 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       void fbSignOut(fb.auth);
     }
     setSession(null);
-    setFirebaseUid(null);
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(SESSION_KEY);
       window.sessionStorage.removeItem(SESSION_KEY);
@@ -878,19 +753,8 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
         return 'denied' as const;
       }
     }
-    if (perm === 'granted') {
-      const fcmToken = await getFcmWebToken();
-      const fb = getFirebaseClient();
-      if (fcmToken && fb && firebaseUid) {
-        await setDoc(
-          doc(fb.db, 'users', firebaseUid),
-          { fcmTokens: arrayUnion(fcmToken), updatedAt: Date.now() },
-          { merge: true }
-        ).catch(() => undefined);
-      }
-    }
     return perm;
-  }, [firebaseUid]);
+  }, []);
 
   const value = useMemo<BusDataContextValue>(
     () => ({

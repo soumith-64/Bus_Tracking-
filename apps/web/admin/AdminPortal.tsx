@@ -401,7 +401,7 @@ export function AdminPortal() {
             {firebaseConnected && (
               <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-[#6c1d45]/10 px-3 py-1.5 text-xs font-bold text-[#6c1d45] sm:inline-flex">
                 <span className="h-2 w-2 rounded-full bg-[#6c1d45]" aria-hidden="true" />
-                Firebase Sync
+                Hostinger DB Live
               </span>
             )}
 
