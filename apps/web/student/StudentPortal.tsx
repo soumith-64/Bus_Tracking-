@@ -50,6 +50,7 @@ import {
   PSGITECH_CAMPUS,
   deriveStudentStatus,
   fetchRoadRoute,
+  haversineDistanceKm,
   reverseRouteForReturn,
   type BusChangeRequestStatus,
   type GeoPoint,
@@ -62,7 +63,6 @@ import { StudentProfileAndGrievances } from './StudentProfileAndGrievances';
 import { StudentProfileDrawer } from './StudentProfileDrawer';
 import {
   buildBusMarker,
-  buildCoveredPath,
   buildMapStops,
   buildTimelineStops,
   formatClockTime,
@@ -175,6 +175,7 @@ export function StudentPortal() {
   const [tripShiftOverride, setTripShiftOverride] = useState<
     'auto' | 'morning' | 'evening'
   >('auto');
+  const [boardedOverride, setBoardedOverride] = useState<boolean | null>(null);
   const [roadPolylineByKey, setRoadPolylineByKey] = useState<
     Record<string, GeoPoint[]>
   >({});
@@ -1147,8 +1148,56 @@ export function StudentPortal() {
     selectedStopId,
   );
   const mapStops = buildMapStops(displayRoute, activeTrip, selectedStopId);
-  const coveredPath = buildCoveredPath(displayRoute, activeTrip);
   const busMarker = buildBusMarker(activeTrip, allocatedBus?.code);
+
+  // Auto-detect boarding if student's real GPS is within 120m of the live bus, with 1-tap manual override
+  const autoBoarded = Boolean(
+    userLocation &&
+      busMarker &&
+      haversineDistanceKm(userLocation, {
+        lat: busMarker.lat,
+        lng: busMarker.lng,
+      }) <= 0.12,
+  );
+  const hasBoarded = boardedOverride ?? autoBoarded;
+
+  // Student's visible location pointer (live GPS if available, else their boarding/drop stop)
+  const myPointerLocation = userLocation ?? selectedStop?.location ?? null;
+
+  // Dynamic highlight segment along the single road route:
+  // - Before boarding: Amber highlight strictly between Bus -> My Location
+  // - After boarding (Morning): Emerald highlight strictly between Bus -> College (end point)
+  // - After boarding (Evening): Emerald highlight strictly between Bus -> My Drop Point
+  const morningEndPoint =
+    displayRoute.stops[displayRoute.stops.length - 1]?.location ??
+    PSGITECH_CAMPUS;
+  const eveningDropPoint =
+    selectedStop?.location ??
+    displayRoute.stops[displayRoute.stops.length - 1]?.location ??
+    null;
+
+  const highlightSegment = (() => {
+    if (!busMarker) return null;
+    const busPos = { lat: busMarker.lat, lng: busMarker.lng };
+
+    if (!hasBoarded) {
+      if (!myPointerLocation) return null;
+      return {
+        from: busPos,
+        to: myPointerLocation,
+        color: '#F2B01E',
+      };
+    }
+
+    const destinationPoint =
+      effectiveDirection === 'from_college' ? eveningDropPoint : morningEndPoint;
+    if (!destinationPoint) return null;
+    return {
+      from: busPos,
+      to: destinationPoint,
+      color: '#10B981',
+    };
+  })();
 
   const isTripRunning =
     activeTrip !== null &&
@@ -1209,11 +1258,14 @@ export function StudentPortal() {
             >
               <BusLiveMap
                 borderless
+                minimalEndpointsOnly
+                defaultViewMode="satellite"
+                default3D={true}
                 stops={mapStops}
                 routePath={displayRoute.polyline}
-                coveredPath={coveredPath}
+                highlightSegment={highlightSegment}
                 bus={busMarker}
-                userLocation={userLocation}
+                userLocation={myPointerLocation}
                 routeColor={routeAccentColor}
                 userStopId={selectedStopId}
                 selectedStopId={selectedStopId}
@@ -1221,7 +1273,7 @@ export function StudentPortal() {
                 followBus={followBus}
                 controlsPosition="top-right"
                 heightClassName="h-full"
-                ariaLabel="Interactive bus route map"
+                ariaLabel="Interactive 3D satellite bus route map"
               />
             </div>
 
@@ -1319,6 +1371,37 @@ export function StudentPortal() {
                 >
                   <Moon size={13} aria-hidden="true" />
                   <span>Evening ← Return</span>
+                </button>
+              </div>
+
+              {/* Boarding Status Toggle (Dynamically switches route highlight color on 3D map) */}
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2 text-[11px]">
+                  <span
+                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                      hasBoarded ? 'bg-emerald-500' : 'bg-[#F2B01E]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate font-bold text-slate-800">
+                    {hasBoarded
+                      ? effectiveDirection === 'from_college'
+                        ? `Boarded · Bus → ${selectedStop?.name ?? 'Drop Point'}`
+                        : 'Boarded · Bus → PSG iTech'
+                      : 'Not boarded · Bus → My Location'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="toggle-boarded-btn"
+                  onClick={() => setBoardedOverride(!hasBoarded)}
+                  className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition-colors ${
+                    hasBoarded
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-slate-950 text-[#f2c966] hover:bg-slate-800'
+                  }`}
+                >
+                  {hasBoarded ? 'Boarded ✓' : 'I Boarded'}
                 </button>
               </div>
 

@@ -83,4 +83,4 @@ export type { InstallAppButtonProps } from './components/InstallAppButton';
 
 // Map
 export { BusLiveMap } from './map/BusLiveMap';
-export type { BusLiveMapProps } from './map/BusLiveMap';
+export type { BusLiveMapProps, HighlightSegmentSpec } from './map/BusLiveMap';

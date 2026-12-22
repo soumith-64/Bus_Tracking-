@@ -1,17 +1,39 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Crosshair, LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
+import {
+  Box,
+  Crosshair,
+  Layers,
+  LocateFixed,
+  MapPin,
+  Minus,
+  Plus,
+} from 'lucide-react';
 import clsx from 'clsx';
 import type * as MapLibreNS from 'maplibre-gl';
 import { fetchRoadRoute } from '@bus-track/shared';
 import { BusRoadLoader } from '../animations/BusRoadLoader';
 import type { BusMarkerState, LatLngPoint, MapStopPoint } from '../types';
 
+export interface HighlightSegmentSpec {
+  from: LatLngPoint;
+  to: LatLngPoint;
+  color: string;
+}
+
 export interface BusLiveMapProps {
   stops: MapStopPoint[];
   routePath?: LatLngPoint[];
   coveredPath?: LatLngPoint[];
+  /** Dynamic road-snapped highlight drawn strictly between `from` and `to` along the single route */
+  highlightSegment?: HighlightSegmentSpec | null;
+  /** When true, displays only Start/End pins (no intermediate stop clutter) for the clean 4-element student view */
+  minimalEndpointsOnly?: boolean;
+  /** Initial map basemap: high-res Satellite imagery or 3D Vector Street map */
+  defaultViewMode?: 'satellite' | 'street';
+  /** Start tilted in interactive 3D perspective */
+  default3D?: boolean;
   bus?: BusMarkerState | null;
   buses?: BusMarkerState[];
   userLocation?: LatLngPoint | null;
@@ -36,7 +58,175 @@ export interface BusLiveMapProps {
 const DEFAULT_CENTER: LatLngPoint = { lat: 11.0655, lng: 77.0928 };
 const ROUTE_SOURCE_ID = 'wowbus-route-source';
 const COVERED_SOURCE_ID = 'wowbus-covered-source';
+const HIGHLIGHT_SOURCE_ID = 'wowbus-highlight-source';
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+
+const SATELLITE_STYLE: MapLibreNS.StyleSpecification = {
+  version: 8,
+  sources: {
+    'esri-satellite': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: 'Imagery &copy; Esri',
+    },
+    'esri-roads': {
+      type: 'raster',
+      tiles: [
+        'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
+    'esri-labels': {
+      type: 'raster',
+      tiles: [
+        'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
+  },
+  layers: [
+    {
+      id: 'satellite-imagery',
+      type: 'raster',
+      source: 'esri-satellite',
+    },
+    {
+      id: 'satellite-roads',
+      type: 'raster',
+      source: 'esri-roads',
+      paint: { 'raster-opacity': 0.85 },
+    },
+    {
+      id: 'satellite-labels',
+      type: 'raster',
+      source: 'esri-labels',
+    },
+  ],
+};
+
+const FALLBACK_STREET_STYLE: MapLibreNS.StyleSpecification = {
+  version: 8,
+  sources: {
+    osm: {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '&copy; OpenStreetMap contributors',
+    },
+  },
+  layers: [
+    {
+      id: 'osm-tiles',
+      type: 'raster',
+      source: 'osm',
+    },
+  ],
+};
+
+function projectPointOntoPath(
+  point: LatLngPoint,
+  path: readonly LatLngPoint[],
+): { segIndex: number; t: number; snapped: LatLngPoint } {
+  if (path.length === 0) {
+    return { segIndex: 0, t: 0, snapped: point };
+  }
+  if (path.length === 1) {
+    return { segIndex: 0, t: 0, snapped: path[0]! };
+  }
+
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  let bestSeg = 0;
+  let bestT = 0;
+  let bestPoint: LatLngPoint = path[0]!;
+
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const a = path[i]!;
+    const b = path[i + 1]!;
+    const cosLat = Math.cos((((a.lat + b.lat) / 2) * Math.PI) / 180);
+    const ax = a.lng * cosLat;
+    const ay = a.lat;
+    const bx = b.lng * cosLat;
+    const by = b.lat;
+    const px = point.lng * cosLat;
+    const py = point.lat;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    const t =
+      lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq)) : 0;
+    const candLat = a.lat + (b.lat - a.lat) * t;
+    const candLng = a.lng + (b.lng - a.lng) * t;
+    const ex = (point.lng - candLng) * cosLat;
+    const ey = point.lat - candLat;
+    const distSq = ex * ex + ey * ey;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestSeg = i;
+      bestT = t;
+      bestPoint = { lat: candLat, lng: candLng };
+    }
+  }
+
+  return { segIndex: bestSeg, t: bestT, snapped: bestPoint };
+}
+
+/**
+ * Slices the exact road-snapped sub-polyline between two points (`from` and `to`)
+ * along the single route path so the highlight follows roads accurately.
+ */
+function sliceRouteSegment(
+  path: readonly LatLngPoint[],
+  from: LatLngPoint,
+  to: LatLngPoint,
+): [number, number][] {
+  if (path.length < 2) {
+    return [
+      [from.lng, from.lat],
+      [to.lng, to.lat],
+    ];
+  }
+
+  const pA = projectPointOntoPath(from, path);
+  const pB = projectPointOntoPath(to, path);
+
+  const aScore = pA.segIndex + pA.t;
+  const bScore = pB.segIndex + pB.t;
+  const low = aScore <= bScore ? pA : pB;
+  const high = aScore <= bScore ? pB : pA;
+
+  const coords: [number, number][] = [[low.snapped.lng, low.snapped.lat]];
+
+  for (let i = low.segIndex + 1; i <= high.segIndex; i += 1) {
+    const pt = path[i];
+    if (pt) {
+      coords.push([pt.lng, pt.lat]);
+    }
+  }
+
+  coords.push([high.snapped.lng, high.snapped.lat]);
+  return coords;
+}
+
+function buildEndpointMarkerEl(kind: 'start' | 'end', name: string): HTMLDivElement {
+  const el = document.createElement('div');
+  el.setAttribute('aria-label', `${kind === 'start' ? 'Start' : 'Destination'}: ${name}`);
+  const bg = kind === 'start' ? '#0f172a' : '#6c1d45';
+  const dot = kind === 'start' ? '#ffffff' : '#f2c966';
+  const tag = kind === 'start' ? 'START' : 'END';
+  el.innerHTML = `
+    <span style="display:flex;align-items:center;gap:5px;background:${bg};color:#ffffff;padding:4px 10px;border-radius:9999px;border:2px solid #ffffff;box-shadow:0 6px 18px rgba(2,6,23,0.35);font-size:10px;font-weight:800;letter-spacing:0.06em;white-space:nowrap;">
+      <span style="width:7px;height:7px;border-radius:9999px;background:${dot};"></span>
+      ${tag}: ${escapeHtml(name)}
+    </span>
+  `;
+  return el;
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -157,6 +347,10 @@ export function BusLiveMap({
   stops,
   routePath,
   coveredPath,
+  highlightSegment,
+  minimalEndpointsOnly = false,
+  defaultViewMode = 'satellite',
+  default3D = true,
   bus,
   buses,
   userLocation,
@@ -195,14 +389,33 @@ export function BusLiveMap({
   const hasFitBoundsRef = useRef(false);
   const onStopClickRef = useRef(onStopClick);
   const onMapClickRef = useRef(onMapClick);
+  const streetStyleCacheRef = useRef<MapLibreNS.StyleSpecification | null>(null);
 
   const [isReady, setIsReady] = useState(false);
   const [styleLoaded, setStyleLoaded] = useState(false);
+  const [styleRevision, setStyleRevision] = useState(0);
   const [mapUnavailable, setMapUnavailable] = useState(false);
+  const [viewMode, setViewMode] = useState<'satellite' | 'street'>(defaultViewMode);
+  const [is3D, setIs3D] = useState<boolean>(default3D);
   const [snappedRoadPath, setSnappedRoadPath] = useState<LatLngPoint[] | null>(null);
 
   onStopClickRef.current = onStopClick;
   onMapClickRef.current = onMapClick;
+
+  const loadStreetStyle = useCallback(async (): Promise<MapLibreNS.StyleSpecification> => {
+    if (streetStyleCacheRef.current) return streetStyleCacheRef.current;
+    try {
+      const res = await fetch(MAP_STYLE_URL, { signal: AbortSignal.timeout(4000) });
+      if (res.ok) {
+        const json = (await res.json()) as MapLibreNS.StyleSpecification;
+        streetStyleCacheRef.current = json;
+        return json;
+      }
+    } catch {
+      // Fall back cleanly when offline
+    }
+    return FALLBACK_STREET_STYLE;
+  }, []);
 
   const ensureRouteLayers = useCallback((map: MapLibreNS.Map, color: string) => {
     if (!map.getSource(ROUTE_SOURCE_ID)) {
@@ -221,8 +434,8 @@ export function BusLiveMap({
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#ffffff',
-          'line-width': 9,
-          'line-opacity': 0.9,
+          'line-width': 8.5,
+          'line-opacity': 0.92,
         },
       });
       map.addLayer({
@@ -231,9 +444,9 @@ export function BusLiveMap({
         source: ROUTE_SOURCE_ID,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#0f172a',
+          'line-color': '#1F2328',
           'line-width': 4.5,
-          'line-opacity': 0.78,
+          'line-opacity': 0.88,
         },
       });
     }
@@ -259,6 +472,39 @@ export function BusLiveMap({
         },
       });
     }
+
+    if (!map.getSource(HIGHLIGHT_SOURCE_ID)) {
+      map.addSource(HIGHLIGHT_SOURCE_ID, {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: [] },
+        },
+      });
+      map.addLayer({
+        id: 'wowbus-highlight-casing',
+        type: 'line',
+        source: HIGHLIGHT_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#0f172a',
+          'line-width': 10,
+          'line-opacity': 0.85,
+        },
+      });
+      map.addLayer({
+        id: 'wowbus-highlight-line',
+        type: 'line',
+        source: HIGHLIGHT_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#F2B01E',
+          'line-width': 6,
+          'line-opacity': 1,
+        },
+      });
+    }
   }, []);
 
   // Initialize MapLibre GL map once
@@ -280,34 +526,10 @@ export function BusLiveMap({
         (bus ? { lat: bus.lat, lng: bus.lng } : undefined) ??
         (firstStop ? { lat: firstStop.lat, lng: firstStop.lng } : DEFAULT_CENTER);
 
-      const fallbackStyle: MapLibreNS.StyleSpecification = {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '&copy; OpenStreetMap contributors',
-          },
-        },
-        layers: [
-          {
-            id: 'osm-tiles',
-            type: 'raster',
-            source: 'osm',
-          },
-        ],
-      };
-
-      let resolvedStyle: string | MapLibreNS.StyleSpecification = fallbackStyle;
-      try {
-        const res = await fetch(MAP_STYLE_URL, { signal: AbortSignal.timeout(4000) });
-        if (res.ok) {
-          resolvedStyle = (await res.json()) as MapLibreNS.StyleSpecification;
-        }
-      } catch {
-        // Offline or blocked CDN — use fallback OSM raster style without throwing console errors
-      }
+      const resolvedStyle =
+        defaultViewMode === 'satellite'
+          ? SATELLITE_STYLE
+          : await loadStreetStyle();
       if (disposed || !containerRef.current) return;
 
       let map: MapLibreNS.Map;
@@ -317,6 +539,12 @@ export function BusLiveMap({
           style: resolvedStyle,
           center: [initialCenter.lng, initialCenter.lat],
           zoom,
+          pitch: default3D ? 52 : 0,
+          bearing: default3D ? -14 : 0,
+          maxPitch: 75,
+          dragRotate: true,
+          touchPitch: true,
+          pitchWithRotate: true,
           attributionControl: false,
         });
       } catch {
@@ -338,6 +566,7 @@ export function BusLiveMap({
         ensureRouteLayers(map, routeColor);
         setMapUnavailable(false);
         setStyleLoaded(true);
+        setStyleRevision((r) => r + 1);
       });
 
       mapRef.current = map;
@@ -456,38 +685,58 @@ export function BusLiveMap({
     stopMarkersRef.current.forEach((m) => m.remove());
     stopMarkersRef.current = [];
 
-    stops.forEach((stop, index) => {
-      const isUser = Boolean(stop.isUserStop || (userStopId && stop.id === userStopId));
-      const isSelected = Boolean(selectedStopId && stop.id === selectedStopId);
-      const el = buildStopMarkerEl({
-        label: stop.sequence ?? index + 1,
-        passed: Boolean(stop.passed),
-        isUserStop: isUser,
-        isSelected,
-        name: stop.name,
+    if (minimalEndpointsOnly) {
+      // Clean 4-element mode: render ONLY Start & End endpoints (no cluttered middle circles)
+      const firstStop = stops[0];
+      const lastStop = stops.length > 1 ? stops[stops.length - 1] : undefined;
+      if (firstStop) {
+        const el = buildEndpointMarkerEl('start', firstStop.name);
+        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([firstStop.lng, firstStop.lat])
+          .addTo(map);
+        stopMarkersRef.current.push(marker);
+      }
+      if (lastStop) {
+        const el = buildEndpointMarkerEl('end', lastStop.name);
+        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([lastStop.lng, lastStop.lat])
+          .addTo(map);
+        stopMarkersRef.current.push(marker);
+      }
+    } else {
+      stops.forEach((stop, index) => {
+        const isUser = Boolean(stop.isUserStop || (userStopId && stop.id === userStopId));
+        const isSelected = Boolean(selectedStopId && stop.id === selectedStopId);
+        const el = buildStopMarkerEl({
+          label: stop.sequence ?? index + 1,
+          passed: Boolean(stop.passed),
+          isUserStop: isUser,
+          isSelected,
+          name: stop.name,
+        });
+
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onStopClickRef.current?.(stop);
+        });
+
+        const etaLine =
+          typeof stop.etaMinutes === 'number'
+            ? `<div style="margin-top:3px;font-size:12px;font-weight:700;color:#059669;">ETA: ${
+                stop.etaMinutes <= 0 ? 'Arriving' : `${Math.round(stop.etaMinutes)} min`
+              }</div>`
+            : '';
+        const popup = new maplibregl.Popup({ offset: 16, closeButton: false }).setHTML(
+          `<div><strong style="font-size:13px;color:#020617;">${escapeHtml(stop.name)}</strong>${etaLine}</div>`,
+        );
+
+        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([stop.lng, stop.lat])
+          .setPopup(popup)
+          .addTo(map);
+        stopMarkersRef.current.push(marker);
       });
-
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        onStopClickRef.current?.(stop);
-      });
-
-      const etaLine =
-        typeof stop.etaMinutes === 'number'
-          ? `<div style="margin-top:3px;font-size:12px;font-weight:700;color:#059669;">ETA: ${
-              stop.etaMinutes <= 0 ? 'Arriving' : `${Math.round(stop.etaMinutes)} min`
-            }</div>`
-          : '';
-      const popup = new maplibregl.Popup({ offset: 16, closeButton: false }).setHTML(
-        `<div><strong style="font-size:13px;color:#020617;">${escapeHtml(stop.name)}</strong>${etaLine}</div>`,
-      );
-
-      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-        .setLngLat([stop.lng, stop.lat])
-        .setPopup(popup)
-        .addTo(map);
-      stopMarkersRef.current.push(marker);
-    });
+    }
 
     if (!hasFitBoundsRef.current && fullCoords.length >= 2) {
       const reducedMotion =
@@ -507,7 +756,19 @@ export function BusLiveMap({
       });
       hasFitBoundsRef.current = true;
     }
-  }, [stops, routePath, snappedRoadPath, routeColor, selectedStopId, userStopId, isReady, styleLoaded, ensureRouteLayers]);
+  }, [
+    stops,
+    routePath,
+    snappedRoadPath,
+    routeColor,
+    selectedStopId,
+    userStopId,
+    minimalEndpointsOnly,
+    isReady,
+    styleLoaded,
+    styleRevision,
+    ensureRouteLayers,
+  ]);
 
   // Update covered path GeoJSON independently without recreating markers
   useEffect(() => {
@@ -515,11 +776,15 @@ export function BusLiveMap({
     if (!map || !styleLoaded) return;
 
     const resolvedCovered: [number, number][] =
-      coveredPath && coveredPath.length >= 2
-        ? coveredPath.map((p) => [p.lng, p.lat])
-        : stops.filter((s) => s.passed).map((s) => [s.lng, s.lat]);
+      highlightSegment
+        ? []
+        : coveredPath && coveredPath.length >= 2
+          ? coveredPath.map((p) => [p.lng, p.lat])
+          : minimalEndpointsOnly
+            ? []
+            : stops.filter((s) => s.passed).map((s) => [s.lng, s.lat]);
 
-    if (bus && resolvedCovered.length >= 1) {
+    if (!highlightSegment && !minimalEndpointsOnly && bus && resolvedCovered.length >= 1) {
       resolvedCovered.push([bus.lng, bus.lat]);
     }
 
@@ -534,7 +799,63 @@ export function BusLiveMap({
         },
       });
     }
-  }, [coveredPath, stops, bus, styleLoaded]);
+  }, [coveredPath, stops, bus, highlightSegment, minimalEndpointsOnly, styleLoaded, styleRevision]);
+
+  // Dynamic boarding-aware highlight segment strictly along the single road route
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoaded) return;
+    ensureRouteLayers(map, routeColor);
+
+    const src = map.getSource(HIGHLIGHT_SOURCE_ID) as MapLibreNS.GeoJSONSource | undefined;
+    if (!src) return;
+
+    if (!highlightSegment) {
+      src.setData({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'LineString', coordinates: [] },
+      });
+      return;
+    }
+
+    const effectivePath =
+      routePath && routePath.length > stops.length + 2
+        ? routePath
+        : snappedRoadPath && snappedRoadPath.length >= 2
+          ? snappedRoadPath
+          : routePath && routePath.length >= 2
+            ? routePath
+            : stops;
+
+    const segmentCoords = sliceRouteSegment(
+      effectivePath,
+      highlightSegment.from,
+      highlightSegment.to,
+    );
+
+    if (map.getLayer('wowbus-highlight-line')) {
+      map.setPaintProperty('wowbus-highlight-line', 'line-color', highlightSegment.color);
+    }
+
+    src.setData({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'LineString',
+        coordinates: segmentCoords.length >= 2 ? segmentCoords : [],
+      },
+    });
+  }, [
+    highlightSegment,
+    routePath,
+    snappedRoadPath,
+    stops,
+    routeColor,
+    styleLoaded,
+    styleRevision,
+    ensureRouteLayers,
+  ]);
 
   // Render optional Admin draft stop pin (draggable + smoothly fly map to searched/pinned spot)
   useEffect(() => {
@@ -795,6 +1116,36 @@ export function BusLiveMap({
     mapRef.current?.zoomOut();
   }, []);
 
+  const handleToggleViewMode = useCallback(async () => {
+    const map = mapRef.current;
+    if (!map) return;
+    const nextMode: 'satellite' | 'street' =
+      viewMode === 'satellite' ? 'street' : 'satellite';
+    setViewMode(nextMode);
+    const nextStyle =
+      nextMode === 'satellite' ? SATELLITE_STYLE : await loadStreetStyle();
+    map.once('style.load', () => {
+      ensureRouteLayers(map, routeColor);
+      setStyleRevision((r) => r + 1);
+    });
+    map.setStyle(nextStyle);
+  }, [viewMode, loadStreetStyle, ensureRouteLayers, routeColor]);
+
+  const handleToggle3D = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const next3D = !is3D;
+    setIs3D(next3D);
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    map.easeTo({
+      pitch: next3D ? 52 : 0,
+      bearing: next3D ? -14 : 0,
+      duration: reducedMotion ? 0 : 450,
+    });
+  }, [is3D]);
+
   return (
     <div
       className={clsx(
@@ -856,6 +1207,42 @@ export function BusLiveMap({
             className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-white/80 bg-white/95 text-slate-900 shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5"
           >
             <Minus className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleToggleViewMode()}
+            aria-label={
+              viewMode === 'satellite'
+                ? 'Switch to street map'
+                : 'Switch to satellite view'
+            }
+            title={
+              viewMode === 'satellite'
+                ? 'Satellite View (tap for Street)'
+                : 'Street View (tap for Satellite)'
+            }
+            className={clsx(
+              'flex h-10 w-10 items-center justify-center rounded-[14px] border shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5',
+              viewMode === 'satellite'
+                ? 'border-[#6c1d45] bg-[#6c1d45] text-[#f2c966]'
+                : 'border-white/80 bg-white/95 text-slate-900',
+            )}
+          >
+            <Layers className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={handleToggle3D}
+            aria-label={is3D ? 'Switch to 2D flat map' : 'Switch to 3D tilted map'}
+            title={is3D ? '3D View Active (tap for 2D)' : '2D View (tap for 3D)'}
+            className={clsx(
+              'flex h-10 w-10 items-center justify-center rounded-[14px] border text-[11px] font-extrabold shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5',
+              is3D
+                ? 'border-slate-900 bg-slate-950 text-[#f2c966]'
+                : 'border-white/80 bg-white/95 text-slate-900',
+            )}
+          >
+            {is3D ? '3D' : <Box className="h-4 w-4" aria-hidden="true" />}
           </button>
           <button
             type="button"
