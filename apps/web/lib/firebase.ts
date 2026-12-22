@@ -43,14 +43,12 @@ export function isFirebaseConfigured(): boolean {
 }
 
 /**
- * Automatically uses live Firebase whenever real NEXT_PUBLIC_FIREBASE_* keys are configured,
- * unless NEXT_PUBLIC_DEMO_MODE is explicitly forced to "true".
+ * Automatically uses live Firebase Auth & Cloud Firestore whenever real
+ * NEXT_PUBLIC_FIREBASE_* keys are configured. Falls back to local store
+ * only in environments without Firebase credentials (e.g., CI E2E tests).
  */
 export function isDemoModeEnabled(): boolean {
-  if (isFirebaseConfigured() && process.env.NEXT_PUBLIC_DEMO_MODE !== 'true') {
-    return false;
-  }
-  return true;
+  return !isFirebaseConfigured();
 }
 
 export function getFirebaseClient(): FirebaseBundle | null {

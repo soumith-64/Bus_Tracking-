@@ -1,5 +1,5 @@
-const CACHE_NAME = 'smart-bus-shell-v1';
-const SHELL_URLS = ['/', '/student', '/parent', '/driver', '/admin', '/privacy', '/manifest.webmanifest'];
+const CACHE_NAME = 'smart-bus-shell-v3';
+const SHELL_URLS = ['/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -23,26 +23,22 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(() => caches.match(request).then((res) => res || caches.match('/')))
-    );
+  // Never serve stale Next.js bundles or API responses from cache
+  if (url.pathname.startsWith('/_next/') || url.pathname.startsWith('/api/')) {
     return;
   }
 
+  // Network-first so phone & laptop always receive the latest deployment immediately
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(request)
+      .then((response) => {
+        if (response && response.status === 200 && request.mode === 'navigate') {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request).then((res) => res || caches.match('/')))
   );
 });
 
