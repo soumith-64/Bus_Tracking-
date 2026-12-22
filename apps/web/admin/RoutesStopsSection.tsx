@@ -771,7 +771,6 @@ export function RoutesStopsSection({
                 <BusLiveMap
                   key={`editor-${selectedRoute.id}`}
                   defaultViewMode="street"
-                  default3D={false}
                   stops={mapStops}
                   routePath={selectedRoute.polyline}
                   bus={busMarker}

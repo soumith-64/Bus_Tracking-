@@ -1261,8 +1261,7 @@ export function StudentPortal() {
               <BusLiveMap
                 borderless
                 minimalEndpointsOnly
-                defaultViewMode="satellite"
-                default3D={true}
+                defaultViewMode="street"
                 stops={mapStops}
                 routePath={displayRoute.polyline}
                 highlightSegment={highlightSegment}
@@ -1275,7 +1274,7 @@ export function StudentPortal() {
                 followBus={followBus}
                 controlsPosition="top-right"
                 heightClassName="h-full"
-                ariaLabel="Interactive 3D satellite bus route map"
+                ariaLabel="Interactive bus route map"
               />
             </div>
 

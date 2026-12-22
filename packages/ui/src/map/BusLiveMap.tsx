@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Box,
   Crosshair,
   Layers,
   LocateFixed,
@@ -32,10 +31,8 @@ export interface BusLiveMapProps {
   highlightSegment?: HighlightSegmentSpec | null;
   /** When true, displays only Start/End pins (no intermediate stop clutter) for the clean 4-element student view */
   minimalEndpointsOnly?: boolean;
-  /** Initial map basemap: high-res Satellite imagery or 3D Vector Street map */
+  /** Initial map basemap: clean Street map by default, with 1-tap toggle to Satellite */
   defaultViewMode?: 'satellite' | 'street';
-  /** Start tilted in interactive 3D perspective */
-  default3D?: boolean;
   bus?: BusMarkerState | null;
   buses?: BusMarkerState[];
   userLocation?: LatLngPoint | null;
@@ -227,14 +224,19 @@ function sliceRouteSegment(
 function buildEndpointMarkerEl(kind: 'start' | 'end', name: string): HTMLDivElement {
   const el = document.createElement('div');
   el.setAttribute('aria-label', `${kind === 'start' ? 'Start' : 'Destination'}: ${name}`);
+  el.style.display = 'flex';
+  el.style.flexDirection = 'column';
+  el.style.alignItems = 'center';
   const bg = kind === 'start' ? '#0f172a' : '#6c1d45';
   const dot = kind === 'start' ? '#ffffff' : '#f2c966';
   const tag = kind === 'start' ? 'START' : 'END';
   el.innerHTML = `
-    <span style="display:flex;align-items:center;gap:5px;background:${bg};color:#ffffff;padding:4px 10px;border-radius:9999px;border:2px solid #ffffff;box-shadow:0 6px 18px rgba(2,6,23,0.35);font-size:10px;font-weight:800;letter-spacing:0.06em;white-space:nowrap;">
-      <span style="width:7px;height:7px;border-radius:9999px;background:${dot};"></span>
+    <span style="display:flex;align-items:center;gap:5px;background:${bg};color:#ffffff;padding:4px 10px;border-radius:9999px;border:2px solid #ffffff;box-shadow:0 4px 14px rgba(2,6,23,0.3);font-size:10px;font-weight:800;letter-spacing:0.05em;white-space:nowrap;">
+      <span style="width:6px;height:6px;border-radius:9999px;background:${dot};"></span>
       ${tag}: ${escapeHtml(name)}
     </span>
+    <span style="width:2px;height:6px;background:${bg};"></span>
+    <span style="width:12px;height:12px;border-radius:9999px;background:${bg};border:3px solid #ffffff;box-shadow:0 2px 6px rgba(2,6,23,0.35);"></span>
   `;
   return el;
 }
@@ -363,8 +365,7 @@ export function BusLiveMap({
   coveredPath,
   highlightSegment,
   minimalEndpointsOnly = false,
-  defaultViewMode = 'satellite',
-  default3D = true,
+  defaultViewMode = 'street',
   bus,
   buses,
   userLocation,
@@ -410,7 +411,6 @@ export function BusLiveMap({
   const [styleRevision, setStyleRevision] = useState(0);
   const [mapUnavailable, setMapUnavailable] = useState(false);
   const [viewMode, setViewMode] = useState<'satellite' | 'street'>(defaultViewMode);
-  const [is3D, setIs3D] = useState<boolean>(default3D);
   const [snappedRoadPath, setSnappedRoadPath] = useState<LatLngPoint[] | null>(null);
 
   onStopClickRef.current = onStopClick;
@@ -502,9 +502,9 @@ export function BusLiveMap({
         source: HIGHLIGHT_SOURCE_ID,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#0f172a',
+          'line-color': '#ffffff',
           'line-width': 10,
-          'line-opacity': 0.85,
+          'line-opacity': 0.95,
         },
       });
       map.addLayer({
@@ -535,9 +535,9 @@ export function BusLiveMap({
         source: CONNECTOR_SOURCE_ID,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#0f172a',
-          'line-width': 7,
-          'line-opacity': 0.7,
+          'line-color': '#ffffff',
+          'line-width': 6.5,
+          'line-opacity': 0.9,
         },
       });
       map.addLayer({
@@ -547,8 +547,8 @@ export function BusLiveMap({
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#F2B01E',
-          'line-width': 4,
-          'line-dasharray': [2, 2],
+          'line-width': 3.5,
+          'line-dasharray': [1.6, 2],
           'line-opacity': 0.95,
         },
       });
@@ -587,12 +587,11 @@ export function BusLiveMap({
           style: resolvedStyle,
           center: [initialCenter.lng, initialCenter.lat],
           zoom,
-          pitch: default3D ? 52 : 0,
-          bearing: default3D ? -14 : 0,
-          maxPitch: 75,
-          dragRotate: true,
-          touchPitch: true,
-          pitchWithRotate: true,
+          pitch: 0,
+          bearing: 0,
+          dragRotate: false,
+          touchPitch: false,
+          pitchWithRotate: false,
           attributionControl: false,
         });
       } catch {
@@ -734,20 +733,22 @@ export function BusLiveMap({
     stopMarkersRef.current = [];
 
     if (minimalEndpointsOnly) {
-      // Clean 4-element mode: render ONLY Start & End endpoints (no cluttered middle circles)
+      // Clean 4-element mode: render ONLY Start & End pins anchored directly onto the exact road tips
       const firstStop = stops[0];
       const lastStop = stops.length > 1 ? stops[stops.length - 1] : undefined;
+      const firstCoord = fullCoords[0];
+      const lastCoord = fullCoords.length > 1 ? fullCoords[fullCoords.length - 1] : undefined;
       if (firstStop) {
         const el = buildEndpointMarkerEl('start', firstStop.name);
-        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-          .setLngLat([firstStop.lng, firstStop.lat])
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat(firstCoord ?? [firstStop.lng, firstStop.lat])
           .addTo(map);
         stopMarkersRef.current.push(marker);
       }
       if (lastStop) {
         const el = buildEndpointMarkerEl('end', lastStop.name);
-        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-          .setLngLat([lastStop.lng, lastStop.lat])
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat(lastCoord ?? [lastStop.lng, lastStop.lat])
           .addTo(map);
         stopMarkersRef.current.push(marker);
       }
@@ -1228,21 +1229,6 @@ export function BusLiveMap({
     map.setStyle(nextStyle);
   }, [viewMode, loadStreetStyle, ensureRouteLayers, routeColor]);
 
-  const handleToggle3D = useCallback(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const next3D = !is3D;
-    setIs3D(next3D);
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    map.easeTo({
-      pitch: next3D ? 52 : 0,
-      bearing: next3D ? -14 : 0,
-      duration: reducedMotion ? 0 : 450,
-    });
-  }, [is3D]);
-
   return (
     <div
       className={clsx(
@@ -1326,20 +1312,6 @@ export function BusLiveMap({
             )}
           >
             <Layers className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={handleToggle3D}
-            aria-label={is3D ? 'Switch to 2D flat map' : 'Switch to 3D tilted map'}
-            title={is3D ? '3D View Active (tap for 2D)' : '2D View (tap for 3D)'}
-            className={clsx(
-              'flex h-10 w-10 items-center justify-center rounded-[14px] border text-[11px] font-extrabold shadow-lg shadow-slate-900/10 backdrop-blur-md transition-transform hover:-translate-y-0.5',
-              is3D
-                ? 'border-slate-900 bg-slate-950 text-[#f2c966]'
-                : 'border-white/80 bg-white/95 text-slate-900',
-            )}
-          >
-            {is3D ? '3D' : <Box className="h-4 w-4" aria-hidden="true" />}
           </button>
           <button
             type="button"
