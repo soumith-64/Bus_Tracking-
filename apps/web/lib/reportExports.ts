@@ -1,5 +1,6 @@
 import type {
   Bus,
+  BusAttendanceRecord,
   BusRoute,
   DriverProfile,
   Grievance,
@@ -51,6 +52,7 @@ export interface TransportReportBundle {
   users: UserProfile[];
   grievances: Grievance[];
   notices: Notice[];
+  attendance?: BusAttendanceRecord[];
 }
 
 export function downloadFleetRoutesCsv(data: TransportReportBundle): void {
@@ -158,6 +160,43 @@ export function downloadStudentAllocationsCsv(data: TransportReportBundle): void
   const csv = rows.map((r) => r.map(escapeCsvCell).join(',')).join('\n');
   triggerFileDownload(
     `psgitech-student-allocations-${getDateStamp()}.csv`,
+    csv,
+    'text/csv;charset=utf-8;'
+  );
+}
+
+export function downloadBusAttendanceCsv(data: TransportReportBundle): void {
+  const rows: Array<Array<string | number>> = [
+    [
+      'Date',
+      'Shift',
+      'Student Name',
+      'College Email',
+      'Bus Code',
+      'Boarding Stop',
+      'Current Status',
+      'Boarded At',
+      'Left Bus At',
+    ],
+  ];
+
+  for (const att of data.attendance ?? []) {
+    rows.push([
+      att.dateIso,
+      att.shift === 'evening' ? 'Evening Return' : 'Morning Campus',
+      att.studentName,
+      att.studentEmail,
+      att.busCode,
+      att.stopName ?? '-',
+      att.status === 'in_bus' ? 'In Bus' : 'Left Bus',
+      new Date(att.boardedAt).toLocaleTimeString(),
+      att.leftAt ? new Date(att.leftAt).toLocaleTimeString() : '-',
+    ]);
+  }
+
+  const csv = rows.map((r) => r.map(escapeCsvCell).join(',')).join('\n');
+  triggerFileDownload(
+    `psgitech-bus-attendance-${getDateStamp()}.csv`,
     csv,
     'text/csv;charset=utf-8;'
   );

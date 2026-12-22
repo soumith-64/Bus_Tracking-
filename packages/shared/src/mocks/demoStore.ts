@@ -19,6 +19,7 @@ import {
 } from '../schemas/index.js';
 import type {
   Bus,
+  BusAttendanceRecord,
   BusChangeRequest,
   BusRoute,
   DelayReport,
@@ -76,6 +77,7 @@ export interface DemoStoreState {
   grievances: Grievance[];
   studentLocationSamples?: StudentLocationSample[];
   routeProposals?: OptimizedRouteProposal[];
+  attendance?: BusAttendanceRecord[];
 }
 
 export type DemoStoreListener = (state: DemoStoreState) => void;
@@ -206,6 +208,15 @@ export interface DemoStore {
   }): StudentLocationSample;
   saveRouteProposal(proposal: OptimizedRouteProposal): OptimizedRouteProposal;
   applyRouteProposal(proposalId: string): BusRoute | null;
+  toggleStudentBusAttendance(input: {
+    studentEmail: string;
+    studentUid?: string;
+    studentName: string;
+    busCode: string;
+    routeId: string;
+    stopName?: string | null;
+    shift?: 'morning' | 'evening';
+  }): BusAttendanceRecord;
   markNotificationRead(notificationId: string): void;
   destroy(): void;
 }
@@ -232,6 +243,7 @@ export function createEmptyAppState(nowTs = Date.now()): DemoStoreState {
     grievances: [],
     studentLocationSamples: [],
     routeProposals: [],
+    attendance: [],
   };
 }
 
@@ -253,6 +265,7 @@ export function createInitialDemoState(nowTs = Date.now()): DemoStoreState {
     grievances: [],
     studentLocationSamples: [],
     routeProposals: [],
+    attendance: [],
   };
 }
 
@@ -1508,6 +1521,76 @@ export function createDemoStore(
         routeProposals: nextProposals,
       });
       return updatedRoute;
+    },
+
+    toggleStudentBusAttendance(input: {
+      studentEmail: string;
+      studentUid?: string;
+      studentName: string;
+      busCode: string;
+      routeId: string;
+      stopName?: string | null;
+      shift?: 'morning' | 'evening';
+    }): BusAttendanceRecord {
+      const nowTs = Date.now();
+      const nowDate = new Date(nowTs);
+      const dateIso = `${nowDate.getFullYear()}-${String(
+        nowDate.getMonth() + 1
+      ).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+      const inferredShift: 'morning' | 'evening' =
+        input.shift ?? (nowDate.getHours() >= 13 ? 'evening' : 'morning');
+      const emailLower = input.studentEmail.trim().toLowerCase();
+      const studentUid =
+        input.studentUid ||
+        `uid-${emailLower.replace(/[^a-z0-9]/g, '-')}`;
+
+      const list = state.attendance ?? [];
+      const openIdx = list.findIndex(
+        (rec) =>
+          rec.studentEmail.toLowerCase() === emailLower &&
+          rec.dateIso === dateIso &&
+          rec.status === 'in_bus'
+      );
+
+      if (openIdx >= 0) {
+        const current = list[openIdx]!;
+        const updated: BusAttendanceRecord = {
+          ...current,
+          status: 'left_bus',
+          leftAt: nowTs,
+          updatedAt: nowTs,
+        };
+        const nextList = list.map((rec, idx) =>
+          idx === openIdx ? updated : rec
+        );
+        commit({
+          ...state,
+          attendance: nextList,
+        });
+        return updated;
+      }
+
+      const created: BusAttendanceRecord = {
+        id: createId('att'),
+        studentEmail: emailLower,
+        studentUid,
+        studentName: input.studentName.trim() || emailLower,
+        busCode: input.busCode.trim().toUpperCase(),
+        routeId: input.routeId,
+        stopName: input.stopName ?? null,
+        shift: inferredShift,
+        dateIso,
+        status: 'in_bus',
+        boardedAt: nowTs,
+        leftAt: null,
+        updatedAt: nowTs,
+      };
+
+      commit({
+        ...state,
+        attendance: [created, ...list].slice(0, 500),
+      });
+      return created;
     },
 
     seedPsgitechFleet(): DemoStoreState {

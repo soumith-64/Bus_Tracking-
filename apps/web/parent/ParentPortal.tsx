@@ -30,7 +30,6 @@ import {
   Brand,
   BusLiveMap,
   BusRoadLoader,
-  DelayBanner,
   EmptyGateState,
   InstallAppButton,
   StatusRoadProgress,
@@ -44,6 +43,7 @@ import {
   parentInviteCodeSchema,
 } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
+import { CornerNotificationTicker } from '@/components/CornerNotificationTicker';
 import {
   buildBusMarker,
   buildCoveredPath,
@@ -120,6 +120,9 @@ export function ParentPortal() {
     NotificationPermission | 'unsupported'
   >('default');
   const [localReachedAlert, setLocalReachedAlert] = useState(true);
+  const [dismissedBannerTitle, setDismissedBannerTitle] = useState<string | null>(
+    null,
+  );
 
   const prevReachedRef = useRef<boolean | null>(null);
   const prevDelayRef = useRef<number | null>(null);
@@ -729,6 +732,24 @@ export function ParentPortal() {
               </div>
             </header>
 
+            {/* Compact Top-Corner Flashing & Moving Notification Ticker */}
+            {activeBanner && dismissedBannerTitle !== activeBanner.title && (
+              <div className="pointer-events-none absolute right-3 top-16 z-20 sm:right-16 sm:top-20">
+                <CornerNotificationTicker
+                  testId="delay-banner"
+                  role="alert"
+                  severity={
+                    activeBanner.severity === 'delayed'
+                      ? 'delay'
+                      : activeBanner.severity
+                  }
+                  title={activeBanner.title}
+                  message={activeBanner.message}
+                  onDismiss={() => setDismissedBannerTitle(activeBanner.title)}
+                />
+              </div>
+            )}
+
             {/* Floating Live Map Pill */}
             <div
               data-testid="last-updated"
@@ -817,19 +838,39 @@ export function ParentPortal() {
                 </span>
               </div>
 
-              {/* Delay Banner */}
-              {activeBanner && (
-                <div data-testid="delay-banner" className="mt-3.5">
-                  <DelayBanner
-                    visible={true}
-                    severity={activeBanner.severity}
-                    title={activeBanner.title}
-                    message={activeBanner.message}
-                    delayMinutes={activeBanner.delayMinutes}
-                    updatedAt={activeBanner.updatedAt}
-                  />
-                </div>
-              )}
+              {/* Live Student Bus Attendance Badge for Parents */}
+              {(() => {
+                const childAttendance = (state.attendance ?? []).find(
+                  (a) =>
+                    a.studentUid === activeLink.studentUid ||
+                    a.studentName.toLowerCase() ===
+                      activeLink.studentName.toLowerCase(),
+                );
+                if (!childAttendance) return null;
+                const inBus = childAttendance.status === 'in_bus';
+                return (
+                  <div
+                    className={`mt-2.5 flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-xs ${
+                      inBus
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                        : 'border-slate-200 bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <span className="font-extrabold">
+                      {inBus
+                        ? `${activeLink.studentName} is In Bus ${childAttendance.busCode}`
+                        : `${activeLink.studentName} Left Bus ${childAttendance.busCode}`}
+                    </span>
+                    <span className="shrink-0 font-bold tabular-eta">
+                      {formatShortTime(
+                        inBus
+                          ? childAttendance.boardedAt
+                          : (childAttendance.leftAt ?? childAttendance.updatedAt),
+                      )}
+                    </span>
+                  </div>
+                );
+              })()}
 
               {/* SIGNATURE DARK bg-slate-950 HERO ETA CARD */}
               <section

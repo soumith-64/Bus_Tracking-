@@ -377,3 +377,21 @@ export interface OptimizedRouteProposal {
   applied: boolean;
   appliedAt: number | null;
 }
+
+export type BusAttendanceStatus = 'in_bus' | 'left_bus';
+
+export interface BusAttendanceRecord {
+  id: string;
+  studentEmail: string;
+  studentUid: string;
+  studentName: string;
+  busCode: string;
+  routeId: string;
+  stopName: string | null;
+  shift: 'morning' | 'evening';
+  dateIso: string;
+  status: BusAttendanceStatus;
+  boardedAt: number;
+  leftAt: number | null;
+  updatedAt: number;
+}

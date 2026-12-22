@@ -43,6 +43,7 @@ import {
   fetchHostingerDbState,
   sendHostingerMutation,
 } from './hostingerDbSync';
+import { CornerNotificationTicker } from '@/components/CornerNotificationTicker';
 
 export interface ToastItem {
   id: string;
@@ -822,38 +823,17 @@ export function BusDataProvider({ children }: { children: React.ReactNode }) {
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 flex w-[min(340px,calc(100vw-2rem))] flex-col gap-2"
+          className="pointer-events-none fixed right-3 top-20 z-50 flex flex-col items-end gap-1.5 sm:right-5"
         >
-          {toasts.map((toast) => {
-            const borderTone =
-              toast.severity === 'alert'
-                ? 'border-rose-300'
-                : toast.severity === 'delay'
-                ? 'border-amber-300'
-                : 'border-emerald-300';
-            return (
-              <div
-                key={toast.id}
-                role="status"
-                className={`rounded-2xl border bg-white p-3.5 text-slate-950 shadow-xl shadow-slate-900/15 ${borderTone}`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-bold">{toast.title}</p>
-                    <p className="mt-0.5 text-xs text-slate-500">{toast.body}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => dismissToast(toast.id)}
-                    aria-label="Close"
-                    className="rounded-lg px-2 py-0.5 text-xs font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-800"
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+          {toasts.map((toast) => (
+            <CornerNotificationTicker
+              key={toast.id}
+              title={toast.title}
+              message={toast.body}
+              severity={toast.severity}
+              onDismiss={() => dismissToast(toast.id)}
+            />
+          ))}
         </div>
       )}
     </BusDataContext.Provider>

@@ -218,6 +218,23 @@ async function ensureMysqlSchema(pool: Pool): Promise<void> {
       expire_at BIGINT NOT NULL,
       INDEX idx_bus_samples_route (route_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_attendance (
+      id VARCHAR(64) PRIMARY KEY,
+      student_email VARCHAR(254) NOT NULL,
+      student_name VARCHAR(120) NOT NULL,
+      bus_code VARCHAR(32) NOT NULL,
+      route_id VARCHAR(64) NOT NULL,
+      stop_name VARCHAR(120) NULL,
+      shift VARCHAR(16) NOT NULL,
+      date_iso VARCHAR(16) NOT NULL,
+      status VARCHAR(16) NOT NULL,
+      boarded_at BIGINT NOT NULL,
+      left_at BIGINT NULL,
+      updated_at BIGINT NOT NULL,
+      INDEX idx_bus_att_date (date_iso),
+      INDEX idx_bus_att_route (route_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   ];
 
   for (const sql of statements) {
@@ -460,6 +477,29 @@ async function syncNormalizedMysqlTables(
       ]
     );
   }
+
+  await conn.query('DELETE FROM bus_attendance');
+  for (const a of state.attendance ?? []) {
+    await conn.query(
+      `INSERT INTO bus_attendance
+        (id, student_email, student_name, bus_code, route_id, stop_name, shift, date_iso, status, boarded_at, left_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        a.id,
+        a.studentEmail,
+        a.studentName,
+        a.busCode,
+        a.routeId,
+        a.stopName ?? null,
+        a.shift,
+        a.dateIso,
+        a.status,
+        a.boardedAt,
+        a.leftAt ?? null,
+        a.updatedAt,
+      ]
+    );
+  }
 }
 
 /**
@@ -493,6 +533,11 @@ export function filterStateForViewer(
         (n) => n.routeId === null || n.routeId === link.routeId
       ),
       parentLinks: [link],
+      attendance: (state.attendance ?? []).filter(
+        (att) =>
+          att.studentUid === link.studentUid ||
+          att.studentName.toLowerCase() === link.studentName.toLowerCase()
+      ),
     };
   }
 
@@ -519,6 +564,9 @@ export function filterStateForViewer(
       busChangeRequests: [],
       parentLinks: [],
       studentLocationSamples: [],
+      attendance: myRouteId
+        ? (state.attendance ?? []).filter((a) => a.routeId === myRouteId)
+        : [],
       grievances: state.grievances.filter(
         (g) =>
           g.submittedByEmail.toLowerCase() === emailLower ||
@@ -570,6 +618,9 @@ export function filterStateForViewer(
     routeProposals: myAlloc
       ? (state.routeProposals ?? []).filter((p) => p.routeId === myAlloc.routeId)
       : [],
+    attendance: (state.attendance ?? []).filter(
+      (a) => a.studentEmail.toLowerCase() === emailLower
+    ),
     analytics: [],
   };
 }
@@ -641,6 +692,7 @@ function normalizeLoadedState(raw: Partial<DemoStoreState> | null): DemoStoreSta
     routeProposals: Array.isArray(raw.routeProposals)
       ? raw.routeProposals
       : [],
+    attendance: Array.isArray(raw.attendance) ? raw.attendance : [],
   };
 }
 
@@ -840,6 +892,7 @@ export type ServerMutationAction =
   | 'recordStudentLocationSample'
   | 'saveRouteProposal'
   | 'applyRouteProposal'
+  | 'toggleStudentBusAttendance'
   | 'markNotificationRead'
   | 'seedPsgitechFleet'
   | 'clearAllData';
@@ -1122,6 +1175,19 @@ function runMutationOnState(
       break;
     case 'applyRouteProposal':
       store.applyRouteProposal(String(payload.proposalId ?? ''));
+      break;
+    case 'toggleStudentBusAttendance':
+      store.toggleStudentBusAttendance(
+        payload.input as {
+          studentEmail: string;
+          studentUid?: string;
+          studentName: string;
+          busCode: string;
+          routeId: string;
+          stopName?: string | null;
+          shift?: 'morning' | 'evening';
+        }
+      );
       break;
     case 'markNotificationRead':
       store.markNotificationRead(String(payload.notificationId ?? ''));

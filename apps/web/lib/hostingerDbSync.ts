@@ -2,6 +2,7 @@
 
 import type {
   Bus,
+  BusAttendanceRecord,
   BusChangeRequest,
   BusRoute,
   DelayReportInput,
@@ -398,6 +399,20 @@ export function createHostingerSyncedStore(
     applyRouteProposal(proposalId: string): BusRoute | null {
       const saved = base.applyRouteProposal(proposalId);
       pushMutation('applyRouteProposal', { proposalId });
+      return saved;
+    },
+
+    toggleStudentBusAttendance(input: {
+      studentEmail: string;
+      studentUid?: string;
+      studentName: string;
+      busCode: string;
+      routeId: string;
+      stopName?: string | null;
+      shift?: 'morning' | 'evening';
+    }): BusAttendanceRecord {
+      const saved = base.toggleStudentBusAttendance(input);
+      pushMutation('toggleStudentBusAttendance', { input });
       return saved;
     },
 

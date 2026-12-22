@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   Square,
   Sun,
+  Users,
   Wifi,
   WifiOff,
   Wrench,
@@ -1178,6 +1179,92 @@ export function DriverPortal() {
               </div>
             )}
           </section>
+
+          {/* Live QR Student Boarding Attendance on This Bus */}
+          {assignedRoute && (
+            <section
+              aria-label="Live onboard student attendance"
+              className="rounded-[28px] border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+            >
+              {(() => {
+                const routeAttendance = (state.attendance ?? []).filter(
+                  (a) =>
+                    a.routeId === assignedRoute.id ||
+                    (assignedBus &&
+                      a.busCode.toUpperCase() === assignedBus.code.toUpperCase())
+                );
+                const onboardNow = routeAttendance.filter(
+                  (a) => a.status === 'in_bus'
+                );
+                const alightedToday = routeAttendance.filter(
+                  (a) => a.status === 'left_bus'
+                );
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
+                          <Users className="h-5 w-5" aria-hidden="true" />
+                        </span>
+                        <div>
+                          <h2 className="text-base font-extrabold text-slate-950">
+                            Live Student QR Attendance
+                          </h2>
+                          <p className="text-xs text-slate-500">
+                            Students scan the door QR when boarding and leaving
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs font-extrabold">
+                        <span className="rounded-full bg-emerald-100 px-3 py-1 text-emerald-800">
+                          {onboardNow.length} In Bus
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-700">
+                          {alightedToday.length} Left Bus
+                        </span>
+                      </div>
+                    </div>
+
+                    {routeAttendance.length > 0 && (
+                      <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                        {routeAttendance.slice(0, 8).map((rec) => {
+                          const inBus = rec.status === 'in_bus';
+                          return (
+                            <div
+                              key={rec.id}
+                              className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs ${
+                                inBus
+                                  ? 'border-emerald-200 bg-emerald-50/70'
+                                  : 'border-slate-200 bg-[#f5f8f7]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-extrabold text-slate-950">
+                                  {rec.studentName}
+                                </p>
+                                <p className="truncate text-[11px] text-slate-500">
+                                  {rec.stopName ?? assignedRoute.code} · {rec.shift}
+                                </p>
+                              </div>
+                              <span
+                                className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                                  inBus
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-slate-200 text-slate-700'
+                                }`}
+                              >
+                                {inBus ? 'In Bus' : 'Left Bus'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </section>
+          )}
 
           {/* Active Delay Banner */}
           {activeTrip && activeTrip.activeDelayMinutes > 0 && (

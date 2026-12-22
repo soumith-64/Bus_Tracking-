@@ -441,6 +441,7 @@ export function AdminPortal() {
                       users: state.users,
                       grievances: state.grievances,
                       notices: state.notices,
+                      attendance: state.attendance ?? [],
                     });
                     pushToast({
                       title: 'Executive Report Ready',
@@ -606,6 +607,7 @@ export function AdminPortal() {
                 allocations={state.allocations}
                 busChangeRequests={state.busChangeRequests}
                 registeredUsers={state.users}
+                attendance={state.attendance ?? []}
                 adminIdentity={adminIdentity}
                 onAllocateStudent={handleAllocateStudent}
                 onBulkAllocateStudents={handleBulkAllocateStudents}
@@ -645,6 +647,7 @@ export function AdminPortal() {
                 users={state.users}
                 grievances={state.grievances}
                 notices={state.notices}
+                attendance={state.attendance ?? []}
                 onExportToast={(label) =>
                   pushToast({
                     title: 'Report exported',

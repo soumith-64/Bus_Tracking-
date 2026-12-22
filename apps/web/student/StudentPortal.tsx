@@ -24,7 +24,9 @@ import {
   MessageSquare,
   Moon,
   Navigation,
+  QrCode,
   Route,
+  ScanLine,
   Send,
   Share2,
   ShieldCheck,
@@ -38,7 +40,6 @@ import {
   Brand,
   BusLiveMap,
   BusRoadLoader,
-  DelayBanner,
   EmptyGateState,
   InstallAppButton,
   StatusRoadProgress,
@@ -61,6 +62,9 @@ import {
 } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
 import { getFirebaseClient } from '@/lib/firebase';
+import { parseAndVerifyBusQr } from '@/lib/busQr';
+import { CornerNotificationTicker } from '@/components/CornerNotificationTicker';
+import { StudentAttendanceQrModal } from './StudentAttendanceQrModal';
 import { StudentProfileAndGrievances } from './StudentProfileAndGrievances';
 import { StudentProfileDrawer } from './StudentProfileDrawer';
 import {
@@ -172,6 +176,10 @@ export function StudentPortal() {
 
   const [activeTab, setActiveTab] = useState<StudentSectionId>('status');
   const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
+  const [attendanceQrOpen, setAttendanceQrOpen] = useState(false);
+  const [dismissedBannerTitle, setDismissedBannerTitle] = useState<string | null>(
+    null,
+  );
   const [followBus, setFollowBus] = useState(false);
   const [locale, setLocale] = useState<PortalLocale>('en');
   const [tripShiftOverride, setTripShiftOverride] = useState<
@@ -201,6 +209,7 @@ export function StudentPortal() {
 
   const prevDelayMinutesRef = useRef<number | null>(null);
   const prevReachedCollegeRef = useRef<boolean | null>(null);
+  const handledUrlAttendanceQrRef = useRef(false);
 
   // Redirect unauthenticated visitors back to login
   useEffect(() => {
@@ -414,6 +423,97 @@ export function StudentPortal() {
 
   const displayedInviteCode = activeParentLink?.code ?? null;
 
+  // Live QR Bus Attendance lookup for today
+  const todayAttendanceRecords = useMemo(() => {
+    if (!session) return [];
+    const today = getTodayIsoDate();
+    const emailLower = session.email.toLowerCase();
+    return (state.attendance ?? []).filter(
+      (a) => a.studentEmail.toLowerCase() === emailLower && a.dateIso === today,
+    );
+  }, [session, state.attendance]);
+
+  const latestTodayAttendance = todayAttendanceRecords[0] ?? null;
+  const isCheckedInBus = latestTodayAttendance?.status === 'in_bus';
+
+  const handleAttendanceQrVerified = useCallback(
+    (scannedBusCode: string) => {
+      setAttendanceQrOpen(false);
+      if (!session || !allocatedRoute) return;
+      const shift: 'morning' | 'evening' =
+        effectiveDirection === 'from_college' ? 'evening' : 'morning';
+      const rec = store.toggleStudentBusAttendance({
+        studentEmail: session.email,
+        studentUid,
+        studentName: allocation?.studentName || session.name,
+        busCode: scannedBusCode,
+        routeId: allocatedRoute.id,
+        stopName: selectedStop?.name ?? null,
+        shift,
+      });
+
+      if (rec.status === 'in_bus') {
+        setBoardedOverride(true);
+        pushToast({
+          title: `Attendance Recorded — In Bus ${rec.busCode}`,
+          body: `Checked into Bus ${rec.busCode} (${shift} shift). Scan again when you step off.`,
+          severity: 'info',
+        });
+      } else {
+        setBoardedOverride(false);
+        pushToast({
+          title: `Attendance Updated — Left Bus ${rec.busCode}`,
+          body: `Marked as left Bus ${rec.busCode} safely.`,
+          severity: 'info',
+        });
+      }
+    },
+    [
+      allocatedRoute,
+      allocation?.studentName,
+      effectiveDirection,
+      pushToast,
+      selectedStop?.name,
+      session,
+      store,
+      studentUid,
+    ],
+  );
+
+  // Support scanning the static door QR directly with phone camera (/student?qrBus=R1&sig=...)
+  useEffect(() => {
+    if (
+      !ready ||
+      !session ||
+      !allocatedRoute ||
+      handledUrlAttendanceQrRef.current ||
+      typeof window === 'undefined'
+    ) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('qrBus') || !params.has('sig')) return;
+
+    handledUrlAttendanceQrRef.current = true;
+    const verified = parseAndVerifyBusQr(window.location.href);
+    window.history.replaceState({}, '', window.location.pathname);
+    if (!verified.valid) {
+      pushToast({
+        title: 'Invalid Bus QR',
+        body: verified.reason,
+        severity: 'alert',
+      });
+      return;
+    }
+    handleAttendanceQrVerified(verified.busCode);
+  }, [
+    allocatedRoute,
+    handleAttendanceQrVerified,
+    pushToast,
+    ready,
+    session,
+  ]);
+
   // Trigger in-app toast when driver reports a delay or reaches college
   useEffect(() => {
     if (!activeTrip || !allocatedRoute) return;
@@ -486,7 +586,7 @@ export function StudentPortal() {
       if (!allocatedRoute || !studentUid) return;
       const validStop =
         next.stopId &&
-        allocatedRoute.stops.some((s) => s.stopId === next.stopId)
+          allocatedRoute.stops.some((s) => s.stopId === next.stopId)
           ? next.stopId
           : selectedStopId || allocatedRoute.stops[0]?.stopId || '';
       if (!validStop) return;
@@ -880,11 +980,10 @@ export function StudentPortal() {
           onClick={handleLocateMe}
           aria-label="My location"
           title={isTamil ? 'என் இடம்' : 'My location'}
-          className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${
-            userLocation
-              ? 'bg-emerald-600 text-white'
-              : 'bg-white/95 text-slate-900'
-          }`}
+          className={`icon-button shadow-lg shadow-slate-900/10 backdrop-blur-xl ${userLocation
+            ? 'bg-emerald-600 text-white'
+            : 'bg-white/95 text-slate-900'
+            }`}
         >
           <Crosshair size={18} aria-hidden="true" />
         </button>
@@ -894,11 +993,10 @@ export function StudentPortal() {
           onClick={() => setFollowBus((prev) => !prev)}
           aria-label={followBus ? 'Stop following bus' : 'Follow bus on map'}
           title={followBus ? 'Following bus' : 'Follow bus'}
-          className={`icon-button hidden shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-grid ${
-            followBus
-              ? 'bg-[#6c1d45] text-white'
-              : 'bg-white/95 text-slate-900'
-          }`}
+          className={`icon-button hidden shadow-lg shadow-slate-900/10 backdrop-blur-xl sm:inline-grid ${followBus
+            ? 'bg-[#6c1d45] text-white'
+            : 'bg-white/95 text-slate-900'
+            }`}
         >
           <Navigation size={18} aria-hidden="true" />
         </button>
@@ -1267,13 +1365,18 @@ export function StudentPortal() {
   // Auto-detect boarding if student's real GPS is within 120m of the live bus, with 1-tap manual override
   const autoBoarded = Boolean(
     userLocation &&
-      busMarker &&
-      haversineDistanceKm(userLocation, {
-        lat: busMarker.lat,
-        lng: busMarker.lng,
-      }) <= 0.12,
+    busMarker &&
+    haversineDistanceKm(userLocation, {
+      lat: busMarker.lat,
+      lng: busMarker.lng,
+    }) <= 0.12,
   );
-  const hasBoarded = boardedOverride ?? autoBoarded;
+  const hasBoarded =
+    boardedOverride !== null
+      ? boardedOverride
+      : latestTodayAttendance !== null
+        ? isCheckedInBus
+        : autoBoarded;
 
   // Student's visible location pointer (live GPS if available, else their boarding/drop stop)
   const myPointerLocation = userLocation ?? selectedStop?.location ?? null;
@@ -1402,6 +1505,24 @@ export function StudentPortal() {
 
             {renderFloatingHeader(true)}
 
+            {/* Compact Top-Corner Flashing & Moving Notification Ticker (Zero Bulky Space!) */}
+            {activeBanner && dismissedBannerTitle !== activeBanner.title && (
+              <div className="pointer-events-none absolute right-3 top-16 z-20 sm:right-16 sm:top-20">
+                <CornerNotificationTicker
+                  testId="delay-banner"
+                  role="alert"
+                  severity={
+                    activeBanner.severity === 'delayed'
+                      ? 'delay'
+                      : activeBanner.severity
+                  }
+                  title={activeBanner.title}
+                  message={activeBanner.message}
+                  onDismiss={() => setDismissedBannerTitle(activeBanner.title)}
+                />
+              </div>
+            )}
+
             {/* Floating Live Map Pill */}
             <div
               data-testid="last-updated"
@@ -1447,11 +1568,10 @@ export function StudentPortal() {
                 </div>
 
                 <span
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold tracking-wide ${
-                    isTripRunning
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-slate-100 text-slate-600'
-                  }`}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold tracking-wide ${isTripRunning
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-slate-100 text-slate-600'
+                    }`}
                 >
                   <span
                     className={
@@ -1469,11 +1589,10 @@ export function StudentPortal() {
                 <button
                   type="button"
                   onClick={() => setTripShiftOverride('morning')}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-extrabold transition-colors ${
-                    effectiveDirection === 'to_college'
-                      ? 'bg-slate-950 text-[#f2c966] shadow-sm'
-                      : 'text-slate-600 hover:text-slate-950'
-                  }`}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-extrabold transition-colors ${effectiveDirection === 'to_college'
+                    ? 'bg-slate-950 text-[#f2c966] shadow-sm'
+                    : 'text-slate-600 hover:text-slate-950'
+                    }`}
                 >
                   <Sun size={13} aria-hidden="true" />
                   <span>Morning → Campus</span>
@@ -1481,11 +1600,10 @@ export function StudentPortal() {
                 <button
                   type="button"
                   onClick={() => setTripShiftOverride('evening')}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-extrabold transition-colors ${
-                    effectiveDirection === 'from_college'
-                      ? 'bg-[#6c1d45] text-[#f2c966] shadow-sm'
-                      : 'text-slate-600 hover:text-slate-950'
-                  }`}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-extrabold transition-colors ${effectiveDirection === 'from_college'
+                    ? 'bg-[#6c1d45] text-[#f2c966] shadow-sm'
+                    : 'text-slate-600 hover:text-slate-950'
+                    }`}
                 >
                   <Moon size={13} aria-hidden="true" />
                   <span>Evening ← Return</span>
@@ -1496,9 +1614,8 @@ export function StudentPortal() {
               <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-3 py-2">
                 <div className="flex min-w-0 items-center gap-2 text-[11px]">
                   <span
-                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                      hasBoarded ? 'bg-emerald-500' : 'bg-[#F2B01E]'
-                    }`}
+                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${hasBoarded ? 'bg-emerald-500' : 'bg-[#F2B01E]'
+                      }`}
                     aria-hidden="true"
                   />
                   <span className="truncate font-bold text-slate-800">
@@ -1513,13 +1630,60 @@ export function StudentPortal() {
                   type="button"
                   data-testid="toggle-boarded-btn"
                   onClick={() => setBoardedOverride(!hasBoarded)}
-                  className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition-colors ${
-                    hasBoarded
-                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                      : 'bg-slate-950 text-[#f2c966] hover:bg-slate-800'
-                  }`}
+                  className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition-colors ${hasBoarded
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'bg-slate-950 text-[#f2c966] hover:bg-slate-800'
+                    }`}
                 >
                   {hasBoarded ? 'Boarded ✓' : 'I Boarded'}
+                </button>
+              </div>
+
+              {/* QR Bus Attendance Bar (1st Scan = In Bus, 2nd Scan = Left Bus) */}
+              <div
+                data-testid="student-attendance-card"
+                className={`mt-2.5 flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 ${
+                  isCheckedInBus
+                    ? 'border-emerald-300 bg-emerald-50/90'
+                    : 'border-[#6c1d45]/20 bg-[#6c1d45]/5'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl text-white ${
+                      isCheckedInBus ? 'bg-emerald-600' : 'bg-[#6c1d45]'
+                    }`}
+                  >
+                    <QrCode size={16} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-extrabold text-slate-950">
+                      {isCheckedInBus
+                        ? `In Bus ${latestTodayAttendance.busCode} · Attendance Active`
+                        : latestTodayAttendance?.status === 'left_bus'
+                          ? `Left Bus ${latestTodayAttendance.busCode} · ${formatShortTime(latestTodayAttendance.leftAt ?? latestTodayAttendance.updatedAt)}`
+                          : 'Bus Attendance — Not Checked In'}
+                    </p>
+                    <p className="truncate text-[10px] font-medium text-slate-600">
+                      {isCheckedInBus
+                        ? `Boarded ${formatShortTime(latestTodayAttendance.boardedAt)} · Scan again when leaving`
+                        : 'Scan door QR when boarding (morning/evening)'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="open-attendance-qr-btn"
+                  onClick={() => setAttendanceQrOpen(true)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-[11px] font-extrabold text-white shadow-sm transition-colors ${
+                    isCheckedInBus
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
+                >
+                  <ScanLine size={13} aria-hidden="true" />
+                  <span>{isCheckedInBus ? 'Scan Out' : 'Scan QR'}</span>
                 </button>
               </div>
 
@@ -1560,20 +1724,6 @@ export function StudentPortal() {
                     aria-hidden="true"
                   />
                   <span>Offline — showing last known bus position.</span>
-                </div>
-              )}
-
-              {/* Active Delay / Notice Banner */}
-              {activeBanner && (
-                <div data-testid="delay-banner" className="mt-3.5">
-                  <DelayBanner
-                    visible={true}
-                    severity={activeBanner.severity}
-                    title={activeBanner.title}
-                    message={activeBanner.message}
-                    delayMinutes={activeBanner.delayMinutes}
-                    updatedAt={activeBanner.updatedAt}
-                  />
                 </div>
               )}
 
@@ -1727,11 +1877,10 @@ export function StudentPortal() {
                         !localNotifications.routeOptimizationConsent,
                       )
                     }
-                    className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition-colors ${
-                      localNotifications.routeOptimizationConsent
-                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                        : 'bg-[#6c1d45] text-white hover:bg-[#581637]'
-                    }`}
+                    className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition-colors ${localNotifications.routeOptimizationConsent
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-[#6c1d45] text-white hover:bg-[#581637]'
+                      }`}
                   >
                     {localNotifications.routeOptimizationConsent
                       ? 'Accepted ✓'
@@ -2083,11 +2232,10 @@ export function StudentPortal() {
                     <button
                       type="button"
                       onClick={() => void handleEnablePush()}
-                      className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-extrabold transition-colors ${
-                        pushPermission === 'granted'
-                          ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                          : 'bg-slate-950 text-white hover:bg-slate-800'
-                      }`}
+                      className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-xs font-extrabold transition-colors ${pushPermission === 'granted'
+                        ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'bg-slate-950 text-white hover:bg-slate-800'
+                        }`}
                     >
                       <Bell size={15} aria-hidden="true" />
                       <span>
@@ -2123,50 +2271,50 @@ export function StudentPortal() {
 
                   {(routeNotices.length > 0 ||
                     routeNotifications.length > 0) && (
-                    <div className="mt-5 border-t border-slate-100 pt-4">
-                      <h3 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
-                        Recent Updates
-                      </h3>
-                      <ul className="mt-2.5 space-y-2">
-                        {routeNotices.slice(0, 2).map((notice) => (
-                          <li
-                            key={notice.id}
-                            className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-3.5 py-2.5 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-slate-900">
-                                {notice.title}
-                              </span>
-                              <span className="shrink-0 text-[11px] tabular-eta text-slate-400">
-                                {formatShortTime(notice.createdAt)}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-slate-600">
-                              {notice.message}
-                            </p>
-                          </li>
-                        ))}
-                        {routeNotifications.slice(0, 2).map((entry) => (
-                          <li
-                            key={entry.id}
-                            className="rounded-2xl border border-slate-100 bg-white px-3.5 py-2.5 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-slate-900">
-                                {entry.title}
-                              </span>
-                              <span className="shrink-0 text-[11px] tabular-eta text-slate-400">
-                                {formatShortTime(entry.sentAt)}
-                              </span>
-                            </div>
-                            <p className="mt-0.5 text-slate-600">
-                              {entry.body}
-                            </p>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                      <div className="mt-5 border-t border-slate-100 pt-4">
+                        <h3 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                          Recent Updates
+                        </h3>
+                        <ul className="mt-2.5 space-y-2">
+                          {routeNotices.slice(0, 2).map((notice) => (
+                            <li
+                              key={notice.id}
+                              className="rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-slate-900">
+                                  {notice.title}
+                                </span>
+                                <span className="shrink-0 text-[11px] tabular-eta text-slate-400">
+                                  {formatShortTime(notice.createdAt)}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-slate-600">
+                                {notice.message}
+                              </p>
+                            </li>
+                          ))}
+                          {routeNotifications.slice(0, 2).map((entry) => (
+                            <li
+                              key={entry.id}
+                              className="rounded-2xl border border-slate-100 bg-white px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-slate-900">
+                                  {entry.title}
+                                </span>
+                                <span className="shrink-0 text-[11px] tabular-eta text-slate-400">
+                                  {formatShortTime(entry.sentAt)}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-slate-600">
+                                {entry.body}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                 </section>
 
                 {/* PARENT SHARE CARD */}
@@ -2343,9 +2491,8 @@ export function StudentPortal() {
                   key={item.id}
                   type="button"
                   onClick={() => scrollToSection(item.id)}
-                  className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
-                    isActive ? 'text-[#6c1d45]' : 'text-slate-500'
-                  }`}
+                  className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${isActive ? 'text-[#6c1d45]' : 'text-slate-500'
+                    }`}
                 >
                   <span className="relative">
                     <Icon size={19} aria-hidden="true" />
@@ -2370,6 +2517,14 @@ export function StudentPortal() {
       />
 
       {profileDrawerElement}
+
+      <StudentAttendanceQrModal
+        open={attendanceQrOpen}
+        allocatedBusCode={allocatedBus?.code ?? allocatedRoute.code}
+        currentlyInBus={isCheckedInBus}
+        onVerifiedScan={handleAttendanceQrVerified}
+        onClose={() => setAttendanceQrOpen(false)}
+      />
     </div>
   );
 }

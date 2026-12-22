@@ -15,6 +15,7 @@ import {
 import {
   isPsgCollegeEmail,
   type Bus,
+  type BusAttendanceRecord,
   type BusChangeRequest,
   type BusRoute,
   type StudentBusAllocation,
@@ -29,6 +30,7 @@ export interface StudentAllocationsSectionProps {
   allocations: StudentBusAllocation[];
   busChangeRequests: BusChangeRequest[];
   registeredUsers?: UserProfile[];
+  attendance?: BusAttendanceRecord[];
   adminIdentity: string;
   onAllocateStudent: (input: Omit<StudentBusAllocation, 'allocatedAt'>) => void;
   onBulkAllocateStudents?: (
@@ -48,6 +50,7 @@ export function StudentAllocationsSection({
   allocations,
   busChangeRequests,
   registeredUsers = [],
+  attendance = [],
   adminIdentity,
   onAllocateStudent,
   onBulkAllocateStudents,
@@ -697,9 +700,21 @@ export function StudentAllocationsSection({
         <section aria-label="Allocated students list" className="lg:col-span-7">
           <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
-                Allocated Students ({allocations.length})
-              </h2>
+              <div>
+                <h2 className="text-lg font-extrabold tracking-[-0.02em] text-slate-950">
+                  Allocated Students ({allocations.length})
+                </h2>
+                <p className="mt-0.5 text-xs font-semibold text-slate-500">
+                  Live QR Attendance:{' '}
+                  <strong className="text-emerald-700">
+                    {attendance.filter((a) => a.status === 'in_bus').length} In Bus
+                  </strong>{' '}
+                  ·{' '}
+                  <strong className="text-slate-700">
+                    {attendance.filter((a) => a.status === 'left_bus').length} Left Bus
+                  </strong>
+                </p>
+              </div>
               {allocations.length > 0 && (
                 <div className="relative w-full sm:w-56">
                   <Search
@@ -729,6 +744,10 @@ export function StudentAllocationsSection({
                   const route = routeById[alloc.routeId];
                   const bus = alloc.busId ? busById[alloc.busId] : null;
                   const stop = route?.stops.find((s) => s.stopId === alloc.stopId);
+                  const latestAtt = attendance.find(
+                    (att) =>
+                      att.studentEmail.toLowerCase() === alloc.email.toLowerCase()
+                  );
 
                   return (
                     <div
@@ -737,9 +756,24 @@ export function StudentAllocationsSection({
                       className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] px-4 py-3"
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-extrabold text-slate-950">
-                          {alloc.studentName}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-sm font-extrabold text-slate-950">
+                            {alloc.studentName}
+                          </p>
+                          {latestAtt && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                                latestAtt.status === 'in_bus'
+                                  ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {latestAtt.status === 'in_bus'
+                                ? `In Bus ${latestAtt.busCode}`
+                                : `Left Bus ${latestAtt.busCode}`}
+                            </span>
+                          )}
+                        </div>
                         <p className="truncate text-xs text-slate-500">
                           {alloc.email}
                         </p>

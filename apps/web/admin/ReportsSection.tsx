@@ -9,11 +9,13 @@ import {
   FileSpreadsheet,
   FileText,
   Printer,
+  QrCode,
   ShieldAlert,
   Users,
 } from 'lucide-react';
 import type {
   Bus,
+  BusAttendanceRecord,
   BusRoute,
   DelayReason,
   DriverProfile,
@@ -26,6 +28,7 @@ import type {
 } from '@bus-track/shared';
 import { EmptyGateState } from '@bus-track/ui';
 import {
+  downloadBusAttendanceCsv,
   downloadFleetRoutesCsv,
   downloadGrievancesCsv,
   downloadNoticesAndDelaysCsv,
@@ -45,6 +48,7 @@ export interface ReportsSectionProps {
   users: UserProfile[];
   grievances: Grievance[];
   notices: Notice[];
+  attendance?: BusAttendanceRecord[];
   onExportToast?: (label: string) => void;
 }
 
@@ -74,6 +78,7 @@ export function ReportsSection({
   users,
   grievances,
   notices,
+  attendance = [],
   onExportToast,
 }: ReportsSectionProps) {
   const reportBundle = useMemo(
@@ -86,8 +91,9 @@ export function ReportsSection({
       users,
       grievances,
       notices,
+      attendance,
     }),
-    [routes, buses, drivers, trips, allocations, users, grievances, notices]
+    [routes, buses, drivers, trips, allocations, users, grievances, notices, attendance]
   );
 
   const fleetSummary = useMemo(() => {
@@ -251,7 +257,29 @@ export function ReportsSection({
           </button>
         </div>
 
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <button
+            type="button"
+            data-testid="download-attendance-csv-btn"
+            onClick={() => {
+              downloadBusAttendanceCsv(reportBundle);
+              onExportToast?.('Downloaded QR Bus Attendance CSV');
+            }}
+            className="flex flex-col items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 text-left transition-colors hover:border-emerald-500 hover:bg-white"
+          >
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-600 text-white">
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-xs font-extrabold text-slate-950">
+                Bus Attendance CSV
+              </p>
+              <p className="mt-0.5 text-[11px] text-emerald-800">
+                {attendance.filter((a) => a.status === 'in_bus').length} in bus ·{' '}
+                {attendance.length} scans
+              </p>
+            </div>
+          </button>
           <button
             type="button"
             onClick={() => {

@@ -102,6 +102,8 @@ export function createFirestoreSyncedStore(
       base.recordStudentLocationSample(input),
     saveRouteProposal: (proposal) => base.saveRouteProposal(proposal),
     applyRouteProposal: (proposalId) => base.applyRouteProposal(proposalId),
+    toggleStudentBusAttendance: (input) =>
+      base.toggleStudentBusAttendance(input),
     reverseRouteDirection: (routeId) => {
       const reversed = base.reverseRouteDirection(routeId);
       if (reversed) {

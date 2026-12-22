@@ -115,6 +115,44 @@
   }
 }
 
+@keyframes ticker-marquee {
+  0% {
+    transform: translate3d(0%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes beacon-flash {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.3;
+    transform: scale(0.86);
+  }
+}
+
+.ticker-track {
+  display: inline-flex;
+  width: max-content;
+  will-change: transform;
+  animation: ticker-marquee 14s linear infinite;
+}
+
+.ticker-track:hover,
+.ticker-track:focus-within {
+  animation-play-state: paused;
+}
+
+.beacon-flash {
+  will-change: opacity, transform;
+  animation: beacon-flash 1.05s ease-in-out infinite;
+}
+
 .maplibregl-canvas-container {
   position: relative;
   width: 100%;
@@ -143,7 +181,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .live-dot {
+  .live-dot,
+  .ticker-track,
+  .beacon-flash {
     animation: none !important;
   }
 }
