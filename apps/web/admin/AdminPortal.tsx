@@ -559,8 +559,29 @@ export function AdminPortal() {
                 trips={state.trips}
                 busCodeById={busCodeById}
                 userLocation={userLocation}
+                samples={state.studentLocationSamples ?? []}
+                proposals={state.routeProposals ?? []}
+                users={state.users}
                 onUpsertRoute={handleUpsertRoute}
                 onDeleteRoute={handleDeleteRoute}
+                onProposalSaved={(proposal) => {
+                  store.saveRouteProposal(proposal);
+                  pushToast({
+                    title: `Route ${proposal.routeCode} analyzed`,
+                    body: proposal.summary,
+                    severity: 'info',
+                  });
+                }}
+                onApplyProposal={(proposalId) => {
+                  const applied = store.applyRouteProposal(proposalId);
+                  if (applied) {
+                    pushToast({
+                      title: `${applied.code} Route Map Finalized`,
+                      body: `Applied optimal road-snapped route (${applied.totalDistanceKm.toFixed(1)} km) live across all portals.`,
+                      severity: 'info',
+                    });
+                  }
+                }}
               />
             )}
 

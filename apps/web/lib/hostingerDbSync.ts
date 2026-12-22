@@ -14,9 +14,11 @@ import type {
   GrievanceStatus,
   Notice,
   NoticeCreateInput,
+  OptimizedRouteProposal,
   ParentLink,
   PushLocationInput,
   StudentBusAllocation,
+  StudentLocationSample,
   StudentPreferencesInput,
   Trip,
   UserProfile,
@@ -371,6 +373,31 @@ export function createHostingerSyncedStore(
     ): UserProfile | null {
       const saved = base.updateStudentPreferences(uid, prefs);
       pushMutation('updateStudentPreferences', { uid, prefs });
+      return saved;
+    },
+
+    recordStudentLocationSample(input: {
+      studentEmail: string;
+      routeId: string;
+      stopId: string | null;
+      lat: number;
+      lng: number;
+      accuracyM?: number;
+    }): StudentLocationSample {
+      const saved = base.recordStudentLocationSample(input);
+      pushMutation('recordStudentLocationSample', { input });
+      return saved;
+    },
+
+    saveRouteProposal(proposal: OptimizedRouteProposal): OptimizedRouteProposal {
+      const saved = base.saveRouteProposal(proposal);
+      pushMutation('saveRouteProposal', { proposal: saved });
+      return saved;
+    },
+
+    applyRouteProposal(proposalId: string): BusRoute | null {
+      const saved = base.applyRouteProposal(proposalId);
+      pushMutation('applyRouteProposal', { proposalId });
       return saved;
     },
 

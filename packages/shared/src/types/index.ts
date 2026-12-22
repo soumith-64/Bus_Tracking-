@@ -171,6 +171,8 @@ export interface NotificationPreferences {
   reachedCollege: boolean;
   emailAlerts?: boolean;
   smsAlerts?: boolean;
+  /** Explicit opt-in consent allowing anonymized boarding location samples for route optimization */
+  routeOptimizationConsent?: boolean;
   leadMinutes: number;
 }
 
@@ -343,4 +345,35 @@ export interface Grievance {
   comments: GrievanceComment[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface StudentLocationSample {
+  id: string;
+  studentEmail: string;
+  routeId: string;
+  stopId: string | null;
+  lat: number;
+  lng: number;
+  accuracyM: number;
+  ts: number;
+  expireAt: number;
+}
+
+export interface OptimizedRouteProposal {
+  id: string;
+  routeId: string;
+  routeCode: string;
+  analyzedAt: number;
+  engine: string;
+  sampleCount: number;
+  consentedStudentsCount: number;
+  currentDistanceKm: number;
+  optimizedDistanceKm: number;
+  estimatedTimeSavedMin: number;
+  summary: string;
+  recommendations: string[];
+  optimizedStops: RouteStop[];
+  optimizedPolyline: GeoPoint[];
+  applied: boolean;
+  appliedAt: number | null;
 }

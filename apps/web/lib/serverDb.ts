@@ -18,6 +18,7 @@ import {
   type GrievancePriority,
   type GrievanceStatus,
   type NoticeCreateInput,
+  type OptimizedRouteProposal,
   type PushLocationInput,
   type StudentBusAllocation,
   type StudentPreferencesInput,
@@ -203,6 +204,19 @@ async function ensureMysqlSchema(pool: Pool): Promise<void> {
       stop_id VARCHAR(64) NOT NULL,
       active TINYINT(1) NOT NULL DEFAULT 1,
       expires_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS bus_location_samples (
+      id VARCHAR(64) PRIMARY KEY,
+      student_email VARCHAR(254) NOT NULL,
+      route_id VARCHAR(64) NOT NULL,
+      stop_id VARCHAR(64) NULL,
+      lat DOUBLE NOT NULL,
+      lng DOUBLE NOT NULL,
+      accuracy_m INT NOT NULL,
+      ts BIGINT NOT NULL,
+      expire_at BIGINT NOT NULL,
+      INDEX idx_bus_samples_route (route_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   ];
 
@@ -426,6 +440,26 @@ async function syncNormalizedMysqlTables(
       ]
     );
   }
+
+  await conn.query('DELETE FROM bus_location_samples');
+  for (const s of state.studentLocationSamples ?? []) {
+    await conn.query(
+      `INSERT INTO bus_location_samples
+        (id, student_email, route_id, stop_id, lat, lng, accuracy_m, ts, expire_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        s.id,
+        s.studentEmail,
+        s.routeId,
+        s.stopId ?? null,
+        s.lat,
+        s.lng,
+        s.accuracyM,
+        s.ts,
+        s.expireAt,
+      ]
+    );
+  }
 }
 
 /**
@@ -484,6 +518,7 @@ export function filterStateForViewer(
         : [],
       busChangeRequests: [],
       parentLinks: [],
+      studentLocationSamples: [],
       grievances: state.grievances.filter(
         (g) =>
           g.submittedByEmail.toLowerCase() === emailLower ||
@@ -529,6 +564,12 @@ export function filterStateForViewer(
     parentLinks: state.parentLinks.filter(
       (l) => l.studentUid === viewer.uid || l.studentUid === `uid-${emailLower.replace(/[^a-z0-9]/g, '-')}`
     ),
+    studentLocationSamples: (state.studentLocationSamples ?? []).filter(
+      (s) => s.studentEmail.toLowerCase() === emailLower
+    ),
+    routeProposals: myAlloc
+      ? (state.routeProposals ?? []).filter((p) => p.routeId === myAlloc.routeId)
+      : [],
     analytics: [],
   };
 }
@@ -594,6 +635,12 @@ function normalizeLoadedState(raw: Partial<DemoStoreState> | null): DemoStoreSta
       ? raw.busChangeRequests
       : [],
     grievances: Array.isArray(raw.grievances) ? raw.grievances : [],
+    studentLocationSamples: Array.isArray(raw.studentLocationSamples)
+      ? raw.studentLocationSamples
+      : [],
+    routeProposals: Array.isArray(raw.routeProposals)
+      ? raw.routeProposals
+      : [],
   };
 }
 
@@ -790,6 +837,9 @@ export type ServerMutationAction =
   | 'addGrievanceComment'
   | 'generateParentCode'
   | 'updateStudentPreferences'
+  | 'recordStudentLocationSample'
+  | 'saveRouteProposal'
+  | 'applyRouteProposal'
   | 'markNotificationRead'
   | 'seedPsgitechFleet'
   | 'clearAllData';
@@ -814,6 +864,8 @@ export const ADMIN_ONLY_ACTIONS = new Set<ServerMutationAction>([
 
 export const ADMIN_OR_MGMT_ACTIONS = new Set<ServerMutationAction>([
   'updateGrievance',
+  'saveRouteProposal',
+  'applyRouteProposal',
 ]);
 
 export function resolveServerUserRole(email: string, state: DemoStoreState): UserRole {
@@ -1052,6 +1104,24 @@ function runMutationOnState(
         String(payload.uid ?? ''),
         payload.prefs as StudentPreferencesInput
       );
+      break;
+    case 'recordStudentLocationSample':
+      store.recordStudentLocationSample(
+        payload.input as {
+          studentEmail: string;
+          routeId: string;
+          stopId: string | null;
+          lat: number;
+          lng: number;
+          accuracyM?: number;
+        }
+      );
+      break;
+    case 'saveRouteProposal':
+      store.saveRouteProposal(payload.proposal as OptimizedRouteProposal);
+      break;
+    case 'applyRouteProposal':
+      store.applyRouteProposal(String(payload.proposalId ?? ''));
       break;
     case 'markNotificationRead':
       store.markNotificationRead(String(payload.notificationId ?? ''));

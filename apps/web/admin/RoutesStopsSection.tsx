@@ -23,15 +23,19 @@ import {
   TIME_24H_REGEX,
   type BusRoute,
   type GeoPoint,
+  type OptimizedRouteProposal,
   type RouteDirection,
   type RouteStop,
+  type StudentLocationSample,
   type Trip,
+  type UserProfile,
 } from '@bus-track/shared';
 import {
   BusLiveMap,
   EmptyGateState,
   type LatLngPoint,
 } from '@bus-track/ui';
+import { RouteAgentPanel } from './RouteAgentPanel';
 import { buildBusMarkerForTrip, buildMapStopsForRoute } from './types';
 
 export interface RoutesStopsSectionProps {
@@ -39,8 +43,13 @@ export interface RoutesStopsSectionProps {
   trips: Trip[];
   busCodeById: Record<string, string>;
   userLocation: GeoPoint | null;
+  samples?: StudentLocationSample[];
+  proposals?: OptimizedRouteProposal[];
+  users?: UserProfile[];
   onUpsertRoute: (route: BusRoute, summaryMessage: string) => void;
   onDeleteRoute: (routeId: string, routeName: string) => void;
+  onProposalSaved?: (proposal: OptimizedRouteProposal) => void;
+  onApplyProposal?: (proposalId: string) => void;
 }
 
 const ROUTE_ACCENT_COLORS = ['#059669', '#6c1d45', '#0f172a'] as const;
@@ -128,8 +137,13 @@ export function RoutesStopsSection({
   trips,
   busCodeById,
   userLocation,
+  samples = [],
+  proposals = [],
+  users = [],
   onUpsertRoute,
   onDeleteRoute,
+  onProposalSaved,
+  onApplyProposal,
 }: RoutesStopsSectionProps) {
   // Create Route form state
   const [newRouteCode, setNewRouteCode] = useState('');
@@ -697,8 +711,18 @@ export function RoutesStopsSection({
       )}
 
       {selectedRoute ? (
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Interactive MapLibre Stop Editor + Add Stop Form */}
+        <div className="space-y-6">
+          <RouteAgentPanel
+            selectedRoute={selectedRoute}
+            samples={samples}
+            proposals={proposals}
+            users={users}
+            onProposalSaved={(proposal) => onProposalSaved?.(proposal)}
+            onApplyProposal={(proposalId) => onApplyProposal?.(proposalId)}
+          />
+
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Interactive MapLibre Stop Editor + Add Stop Form */}
           <section aria-label="Interactive stop placement map" className="space-y-4 lg:col-span-7">
             <div className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
               <div className="mb-4">
@@ -1066,6 +1090,7 @@ export function RoutesStopsSection({
               )}
             </div>
           </section>
+          </div>
         </div>
       ) : (
         <div className="rounded-[28px] border border-slate-200 bg-white p-2 shadow-sm">

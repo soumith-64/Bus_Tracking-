@@ -156,6 +156,7 @@ export const notificationPreferencesSchema = z.object({
   leadMinutes: z.number().int().min(3).max(30).default(10),
   emailAlerts: z.boolean().optional(),
   smsAlerts: z.boolean().optional(),
+  routeOptimizationConsent: z.boolean().optional(),
 });
 
 export const studentPreferencesSchema = z.object({

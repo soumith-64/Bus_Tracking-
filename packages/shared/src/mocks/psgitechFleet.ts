@@ -618,5 +618,7 @@ export function createPsgitechInitialState(nowTs = Date.now()): DemoStoreState {
     allocations,
     busChangeRequests: [],
     grievances: [],
+    studentLocationSamples: [],
+    routeProposals: [],
   };
 }

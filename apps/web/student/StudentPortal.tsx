@@ -12,6 +12,7 @@ import {
   Check,
   Clock,
   Copy,
+  Cpu,
   Crosshair,
   Gauge,
   KeyRound,
@@ -59,6 +60,7 @@ import {
   type NotificationPreferences,
 } from '@bus-track/shared';
 import { useBusData } from '@/lib/busDataContext';
+import { getFirebaseClient } from '@/lib/firebase';
 import { StudentProfileAndGrievances } from './StudentProfileAndGrievances';
 import { StudentProfileDrawer } from './StudentProfileDrawer';
 import {
@@ -345,6 +347,11 @@ export function StudentPortal() {
       routeChange: currentUser.notifications.routeChange ?? prev.routeChange,
       reachedCollege:
         currentUser.notifications.reachedCollege ?? prev.reachedCollege,
+      emailAlerts: currentUser.notifications.emailAlerts ?? prev.emailAlerts,
+      smsAlerts: currentUser.notifications.smsAlerts ?? prev.smsAlerts,
+      routeOptimizationConsent:
+        currentUser.notifications.routeOptimizationConsent ??
+        prev.routeOptimizationConsent,
       leadMinutes: currentUser.notifications.leadMinutes ?? prev.leadMinutes,
     }));
   }, [currentUser?.notifications]);
@@ -537,6 +544,7 @@ export function StudentPortal() {
         | 'routeChange'
         | 'emailAlerts'
         | 'smsAlerts'
+        | 'routeOptimizationConsent'
       >,
       value: boolean,
     ) => {
@@ -549,6 +557,112 @@ export function StudentPortal() {
     },
     [localNotifications, persistPreferences],
   );
+
+  // Trigger background LLM route analysis after collecting a consented location sample
+  const triggerBackgroundRouteAgent = useCallback(async (targetRouteId: string) => {
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      const fb = getFirebaseClient();
+      const token = await fb?.auth.currentUser?.getIdToken().catch(() => null);
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      await fetch('/api/agent/analyze-route', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ routeId: targetRouteId, autoFinalize: false }),
+      });
+    } catch {
+      // Non-blocking background analysis
+    }
+  }, []);
+
+  const handleToggleRouteConsent = useCallback(
+    (accepted: boolean) => {
+      handleToggleAlert('routeOptimizationConsent', accepted);
+      if (!accepted) {
+        pushToast({
+          title: 'Route analysis sharing turned off',
+          body: 'Your boarding location will no longer be sampled for route optimization.',
+          severity: 'info',
+        });
+        return;
+      }
+
+      refreshUserLocation();
+      if (session && allocatedRoute) {
+        const fallbackPoint = userLocation ?? selectedStop?.location ?? null;
+        if (fallbackPoint) {
+          store.recordStudentLocationSample({
+            studentEmail: session.email,
+            routeId: allocatedRoute.id,
+            stopId: selectedStopId || null,
+            lat: fallbackPoint.lat,
+            lng: fallbackPoint.lng,
+            accuracyM: userLocation ? 12 : 30,
+          });
+          void triggerBackgroundRouteAgent(allocatedRoute.id);
+        }
+      }
+
+      pushToast({
+        title: 'Thank you — Route Optimization Active',
+        body: 'Your consented boarding location helps the Route Agent refine this corridor.',
+        severity: 'info',
+      });
+    },
+    [
+      allocatedRoute,
+      handleToggleAlert,
+      pushToast,
+      refreshUserLocation,
+      selectedStop?.location,
+      selectedStopId,
+      session,
+      store,
+      triggerBackgroundRouteAgent,
+      userLocation,
+    ],
+  );
+
+  // Regularly collect consented student location data (every 60s while opted in) & re-analyze route
+  useEffect(() => {
+    if (
+      !localNotifications.routeOptimizationConsent ||
+      !session ||
+      !allocatedRoute
+    ) {
+      return;
+    }
+
+    const collectSample = () => {
+      const point = userLocation ?? selectedStop?.location;
+      if (!point) return;
+      store.recordStudentLocationSample({
+        studentEmail: session.email,
+        routeId: allocatedRoute.id,
+        stopId: selectedStopId || null,
+        lat: point.lat,
+        lng: point.lng,
+        accuracyM: userLocation ? 12 : 35,
+      });
+      void triggerBackgroundRouteAgent(allocatedRoute.id);
+    };
+
+    const timer = setInterval(collectSample, 60_000);
+    return () => clearInterval(timer);
+  }, [
+    allocatedRoute,
+    localNotifications.routeOptimizationConsent,
+    selectedStop?.location,
+    selectedStopId,
+    session,
+    store,
+    triggerBackgroundRouteAgent,
+    userLocation,
+  ]);
 
   const handleSendTestWebAlert = useCallback(() => {
     const busLabel = allocatedBus?.code ?? allocatedRoute?.code ?? 'Bus';
@@ -1234,6 +1348,9 @@ export function StudentPortal() {
     displayEta.minutes === null
       ? '--'
       : String(Math.max(0, Math.round(displayEta.minutes)));
+  const routeProposal =
+    (state.routeProposals ?? []).find((p) => p.routeId === allocatedRoute.id) ??
+    null;
 
   return (
     <div className="flex min-h-[100svh] flex-col bg-[#eef3f1] text-slate-950">
@@ -1584,6 +1701,53 @@ export function StudentPortal() {
                 </div>
               </section>
 
+              {/* Opt-In Consent & Live Finalized LLM Route Agent Status */}
+              <div className="mt-3 rounded-2xl border border-slate-200/80 bg-[#f5f8f7] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-slate-950 text-[#f2c966]">
+                      <Cpu size={14} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-extrabold text-slate-900">
+                        Smart Route Optimization
+                      </p>
+                      <p className="truncate text-[10px] font-medium text-slate-500">
+                        {localNotifications.routeOptimizationConsent
+                          ? 'Sharing boarding point to refine route map'
+                          : 'Share boarding location to optimize route?'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="student-route-consent-btn"
+                    onClick={() =>
+                      handleToggleRouteConsent(
+                        !localNotifications.routeOptimizationConsent,
+                      )
+                    }
+                    className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition-colors ${
+                      localNotifications.routeOptimizationConsent
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        : 'bg-[#6c1d45] text-white hover:bg-[#581637]'
+                    }`}
+                  >
+                    {localNotifications.routeOptimizationConsent
+                      ? 'Accepted ✓'
+                      : 'Accept'}
+                  </button>
+                </div>
+
+                {routeProposal && (
+                  <p className="mt-2 border-t border-slate-200/80 pt-2 text-[10px] font-semibold leading-relaxed text-emerald-800">
+                    {routeProposal.applied
+                      ? `Finalized optimal route active (${routeProposal.optimizedDistanceKm.toFixed(1)} km road path · ${routeProposal.consentedStudentsCount} consented)`
+                      : `Route Agent analyzed ${routeProposal.sampleCount} samples (${routeProposal.optimizedDistanceKm.toFixed(1)} km optimal path)`}
+                  </p>
+                )}
+              </div>
+
               {/* Quick Jump Buttons */}
               <div className="mt-4 grid grid-cols-2 gap-2.5">
                 <button
@@ -1906,6 +2070,12 @@ export function StudentPortal() {
                       description="Receive delay & breakdown SMS to your profile phone."
                       checked={localNotifications.smsAlerts ?? true}
                       onChange={(val) => handleToggleAlert('smsAlerts', val)}
+                    />
+                    <TurnSignalToggle
+                      label="Smart route optimization consent"
+                      description="Optional: Share boarding location samples so the Route Agent can optimize stop placement (7-day expiry)."
+                      checked={Boolean(localNotifications.routeOptimizationConsent)}
+                      onChange={handleToggleRouteConsent}
                     />
                   </div>
 

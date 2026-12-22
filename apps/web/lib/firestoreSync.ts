@@ -98,6 +98,10 @@ export function createFirestoreSyncedStore(
     hydrateFromRemote: (partial) => base.hydrateFromRemote(partial),
     resetDemoData: () => base.resetDemoData(),
     seedPsgitechFleet: () => base.seedPsgitechFleet(),
+    recordStudentLocationSample: (input) =>
+      base.recordStudentLocationSample(input),
+    saveRouteProposal: (proposal) => base.saveRouteProposal(proposal),
+    applyRouteProposal: (proposalId) => base.applyRouteProposal(proposalId),
     reverseRouteDirection: (routeId) => {
       const reversed = base.reverseRouteDirection(routeId);
       if (reversed) {

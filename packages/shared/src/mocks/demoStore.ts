@@ -31,9 +31,11 @@ import type {
   LocationFix,
   Notice,
   NotificationLogEntry,
+  OptimizedRouteProposal,
   ParentLink,
   RouteAnalytics,
   StudentBusAllocation,
+  StudentLocationSample,
   Trip,
   UserProfile,
   UserRole,
@@ -72,6 +74,8 @@ export interface DemoStoreState {
   allocations: StudentBusAllocation[];
   busChangeRequests: BusChangeRequest[];
   grievances: Grievance[];
+  studentLocationSamples?: StudentLocationSample[];
+  routeProposals?: OptimizedRouteProposal[];
 }
 
 export type DemoStoreListener = (state: DemoStoreState) => void;
@@ -192,6 +196,16 @@ export interface DemoStore {
     uid: string,
     prefs: StudentPreferencesInput
   ): UserProfile | null;
+  recordStudentLocationSample(input: {
+    studentEmail: string;
+    routeId: string;
+    stopId: string | null;
+    lat: number;
+    lng: number;
+    accuracyM?: number;
+  }): StudentLocationSample;
+  saveRouteProposal(proposal: OptimizedRouteProposal): OptimizedRouteProposal;
+  applyRouteProposal(proposalId: string): BusRoute | null;
   markNotificationRead(notificationId: string): void;
   destroy(): void;
 }
@@ -216,6 +230,8 @@ export function createEmptyAppState(nowTs = Date.now()): DemoStoreState {
     allocations: [],
     busChangeRequests: [],
     grievances: [],
+    studentLocationSamples: [],
+    routeProposals: [],
   };
 }
 
@@ -235,6 +251,8 @@ export function createInitialDemoState(nowTs = Date.now()): DemoStoreState {
     allocations: [],
     busChangeRequests: [],
     grievances: [],
+    studentLocationSamples: [],
+    routeProposals: [],
   };
 }
 
@@ -1394,6 +1412,102 @@ export function createDemoStore(
       const fresh = createEmptyAppState();
       commit(fresh);
       return state;
+    },
+
+    recordStudentLocationSample(input: {
+      studentEmail: string;
+      routeId: string;
+      stopId: string | null;
+      lat: number;
+      lng: number;
+      accuracyM?: number;
+    }): StudentLocationSample {
+      const nowTs = Date.now();
+      const sample: StudentLocationSample = {
+        id: createId('ping'),
+        studentEmail: input.studentEmail.trim().toLowerCase(),
+        routeId: input.routeId,
+        stopId: input.stopId,
+        lat: Number(input.lat.toFixed(6)),
+        lng: Number(input.lng.toFixed(6)),
+        accuracyM: Math.max(5, Math.round(input.accuracyM ?? 15)),
+        ts: nowTs,
+        expireAt: nowTs + SEVEN_DAYS_MS,
+      };
+      const existing = (state.studentLocationSamples ?? []).filter(
+        (s) => s.expireAt > nowTs
+      );
+      commit({
+        ...state,
+        studentLocationSamples: [sample, ...existing].slice(0, 400),
+      });
+      return sample;
+    },
+
+    saveRouteProposal(
+      proposal: OptimizedRouteProposal
+    ): OptimizedRouteProposal {
+      const others = (state.routeProposals ?? []).filter(
+        (p) => p.routeId !== proposal.routeId
+      );
+      commit({
+        ...state,
+        routeProposals: [proposal, ...others].slice(0, 30),
+      });
+      return proposal;
+    },
+
+    applyRouteProposal(proposalId: string): BusRoute | null {
+      const proposals = state.routeProposals ?? [];
+      const proposal = proposals.find((p) => p.id === proposalId);
+      if (!proposal) return null;
+      const targetRoute = state.routes.find((r) => r.id === proposal.routeId);
+      if (!targetRoute) return null;
+
+      const nowTs = Date.now();
+      const updatedRoute: BusRoute = {
+        ...targetRoute,
+        stops: proposal.optimizedStops,
+        polyline: proposal.optimizedPolyline,
+        totalDistanceKm: proposal.optimizedDistanceKm,
+      };
+
+      const nextRoutes = state.routes.map((r) =>
+        r.id === updatedRoute.id ? updatedRoute : r
+      );
+
+      const nextTrips = state.trips.map((t) => {
+        if (t.routeId !== updatedRoute.id || !t.currentLocation) return t;
+        const eta = computeStopEtas({
+          route: updatedRoute,
+          currentLocation: t.currentLocation,
+          activeDelayMinutes: t.activeDelayMinutes,
+          nowTs,
+        });
+        return {
+          ...t,
+          lastPassedStopIndex: eta.lastPassedStopIndex,
+          nextStopIndex: eta.nextStopIndex,
+          stopEtas: eta.stopEtas,
+          reachedCollege: eta.reachedCollege,
+          offRoute: eta.snap.offRoute,
+          updatedAt: nowTs,
+        };
+      });
+
+      const nextProposals = proposals.map((p) =>
+        p.id === proposalId
+          ? { ...p, applied: true, appliedAt: nowTs }
+          : p
+      );
+
+      commit({
+        ...state,
+        routes: nextRoutes,
+        trips: nextTrips,
+        routeProposals: nextProposals,
+      });
+      return updatedRoute;
     },
 
     seedPsgitechFleet(): DemoStoreState {
