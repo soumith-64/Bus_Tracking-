@@ -77,7 +77,15 @@ import {
   resolveDisplayEta,
 } from './routeFormatting';
 
-type StudentSectionId = 'status' | 'stops' | 'alerts' | 'share' | 'request';
+type StudentSectionId =
+  | 'status'
+  | 'stops'
+  | 'grievances'
+  | 'alerts'
+  | 'share'
+  | 'request'
+  | 'profile';
+type WorkspaceTabId = 'overview' | 'grievances' | 'profile';
 type PortalLocale = 'en' | 'ta';
 
 const CAMPUS_NAME = 'PSG iTech, Coimbatore';
@@ -171,6 +179,7 @@ export function StudentPortal() {
   } = useBusData();
 
   const [activeTab, setActiveTab] = useState<StudentSectionId>('status');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabId>('overview');
   const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
   const [attendanceQrOpen, setAttendanceQrOpen] = useState(false);
   const [followBus, setFollowBus] = useState(false);
@@ -901,17 +910,47 @@ export function StudentPortal() {
 
   const scrollToSection = useCallback((sectionId: StudentSectionId) => {
     setActiveTab(sectionId);
-    if (typeof document === 'undefined') return;
-    const target = document.getElementById(`student-${sectionId}`);
-    if (target) {
-      const prefersReduced = window.matchMedia(
-        '(prefers-reduced-motion: reduce)',
-      ).matches;
-      target.scrollIntoView({
-        behavior: prefersReduced ? 'auto' : 'smooth',
-        block: 'start',
-      });
+    if (sectionId === 'grievances') {
+      setWorkspaceTab('grievances');
+      if (typeof window !== 'undefined') {
+        requestAnimationFrame(() => {
+          document
+            .getElementById('student-workspace-tabs')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+      return;
     }
+    if (sectionId === 'profile') {
+      setWorkspaceTab('profile');
+      if (typeof window !== 'undefined') {
+        requestAnimationFrame(() => {
+          document
+            .getElementById('student-workspace-tabs')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+      return;
+    }
+
+    setWorkspaceTab('overview');
+    if (typeof document === 'undefined') return;
+    requestAnimationFrame(() => {
+      if (sectionId === 'status') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      const target = document.getElementById(`student-${sectionId}`);
+      if (target) {
+        const prefersReduced = window.matchMedia(
+          '(prefers-reduced-motion: reduce)',
+        ).matches;
+        target.scrollIntoView({
+          behavior: prefersReduced ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      }
+    });
   }, []);
 
   if (!ready || !session) {
@@ -928,6 +967,15 @@ export function StudentPortal() {
   const studentInitials = getInitials(studentFullName);
   const isTamil = locale === 'ta';
   const activeDelayAlert = resolveActiveBanner(activeTrip, []);
+  const myGrievanceCount = state.grievances.filter(
+    (g) => g.submittedByEmail.toLowerCase() === session.email.toLowerCase(),
+  ).length;
+  const openGrievanceCount = state.grievances.filter(
+    (g) =>
+      g.submittedByEmail.toLowerCase() === session.email.toLowerCase() &&
+      g.status !== 'resolved' &&
+      g.status !== 'closed',
+  ).length;
 
   const renderFloatingHeader = (hasAlertsSection: boolean) => (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3 pt-3 sm:px-5 sm:pt-4 md:px-7 md:pt-6">
@@ -945,6 +993,62 @@ export function StudentPortal() {
           <Brand />
         </span>
       </Link>
+
+      {hasAlertsSection && (
+        <div
+          role="tablist"
+          aria-label="Student portal quick tabs"
+          className="pointer-events-auto hidden items-center gap-1 rounded-2xl bg-white/95 p-1 shadow-md shadow-slate-900/10 backdrop-blur-xl md:inline-flex"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceTab === 'overview'}
+            onClick={() => scrollToSection('status')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition-colors ${
+              workspaceTab === 'overview'
+                ? 'bg-[#6c1d45] text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <MapIcon size={14} aria-hidden="true" />
+            <span>Live Map &amp; Route</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceTab === 'grievances'}
+            onClick={() => scrollToSection('grievances')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition-colors ${
+              workspaceTab === 'grievances'
+                ? 'bg-[#6c1d45] text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <MessageSquare size={14} aria-hidden="true" />
+            <span>Grievance</span>
+            {myGrievanceCount > 0 && (
+              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                {myGrievanceCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceTab === 'profile'}
+            onClick={() => scrollToSection('profile')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition-colors ${
+              workspaceTab === 'profile'
+                ? 'bg-[#6c1d45] text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <User size={14} aria-hidden="true" />
+            <span>Profile</span>
+          </button>
+        </div>
+      )}
 
       <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
         {!isOnline && (
@@ -1016,12 +1120,6 @@ export function StudentPortal() {
         });
       }}
       onJumpToSection={(section) => {
-        if (section === 'grievances') {
-          document
-            .getElementById('student-grievances')
-            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          return;
-        }
         scrollToSection(section);
       }}
       onSignOut={handleSignOut}
@@ -1356,9 +1454,6 @@ export function StudentPortal() {
 
   const lastUpdatedTs = Math.max(activeTrip?.updatedAt ?? 0, state.updatedAt);
   const routeAccentColor = getRouteAccentColor(allocatedRoute.id);
-  const alertBadgeCount =
-    (activeTrip && activeTrip.activeDelayMinutes > 0 ? 1 : 0) +
-    routeNotices.filter((n) => n.severity !== 'info').length;
   const speedText =
     isTripRunning && activeTrip?.currentLocation
       ? `${Math.round(activeTrip.currentLocation.speedKmh)} km/h`
@@ -1851,14 +1946,105 @@ export function StudentPortal() {
         </section>
 
         {/* ============================================================
-            3. DETAIL SECTIONS (Stops, Alerts, Parent Share, Bus Change)
+            3. DEDICATED SEPARATE WORKSPACE TABS (Route Overview | Grievance & Process | Profile)
         ============================================================ */}
         <section
-          aria-label="Route stops, alerts, parent share, and bus requests"
-          className="bg-[#f5f8f7] px-4 py-8 sm:px-6 md:py-10"
+          id="student-workspace-tabs"
+          aria-label="Route stops, separate grievance tab, and student profile"
+          className="scroll-mt-4 bg-[#f5f8f7] px-4 py-7 sm:px-6 md:py-10"
         >
           <div className="mx-auto max-w-6xl">
-            <div className="grid gap-6 lg:grid-cols-12">
+            {/* Prominent Separate Tab Switcher */}
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="tablist"
+                aria-label="Student workspace sections"
+                className="inline-flex w-full flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-sm sm:w-auto"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="tab-route-overview"
+                  aria-selected={workspaceTab === 'overview'}
+                  onClick={() => {
+                    setWorkspaceTab('overview');
+                    setActiveTab('stops');
+                  }}
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-extrabold transition-colors sm:flex-initial ${
+                    workspaceTab === 'overview'
+                      ? 'bg-[#6c1d45] text-white shadow-sm'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Route size={14} aria-hidden="true" />
+                  <span>Route &amp; Bus</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="tab-grievances"
+                  aria-selected={workspaceTab === 'grievances'}
+                  onClick={() => {
+                    setWorkspaceTab('grievances');
+                    setActiveTab('grievances');
+                  }}
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-extrabold transition-colors sm:flex-initial ${
+                    workspaceTab === 'grievances'
+                      ? 'bg-[#6c1d45] text-white shadow-sm'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <MessageSquare size={14} aria-hidden="true" />
+                  <span>Grievance</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                      workspaceTab === 'grievances'
+                        ? 'bg-white/20 text-[#f2c966]'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {myGrievanceCount > 0 ? myGrievanceCount : 'Process'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="tab-profile"
+                  aria-selected={workspaceTab === 'profile'}
+                  onClick={() => {
+                    setWorkspaceTab('profile');
+                    setActiveTab('profile');
+                  }}
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-extrabold transition-colors sm:flex-initial ${
+                    workspaceTab === 'profile'
+                      ? 'bg-[#6c1d45] text-white shadow-sm'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <User size={14} aria-hidden="true" />
+                  <span>Profile</span>
+                </button>
+              </div>
+
+              {workspaceTab !== 'grievances' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkspaceTab('grievances');
+                    setActiveTab('grievances');
+                  }}
+                  className="hidden items-center gap-1.5 rounded-xl border border-[#6c1d45]/20 bg-[#6c1d45]/5 px-3.5 py-2 text-xs font-extrabold text-[#6c1d45] transition-colors hover:bg-[#6c1d45]/10 sm:inline-flex"
+                >
+                  <MessageSquare size={14} aria-hidden="true" />
+                  <span>Raise Grievance &amp; View 4-Step Process →</span>
+                </button>
+              )}
+            </div>
+
+            {workspaceTab === 'overview' && (
+              <div className="grid gap-6 lg:grid-cols-12">
               {/* LEFT COLUMN: STOP TIMELINE + REQUEST ANOTHER BUS */}
               <div className="space-y-6 lg:col-span-7">
                 <div
@@ -2316,86 +2502,92 @@ export function StudentPortal() {
                 </section>
               </div>
             </div>
+            )}
 
-            {/* STUDENT PROFILE & COMPLAINTS / GRIEVANCES */}
-            {session && (
-              <div className="mt-6">
-                <StudentProfileAndGrievances
-                  studentEmail={session.email}
-                  studentName={allocation.studentName || session.name}
-                  profile={currentUser}
-                  allocatedBus={allocatedBus}
-                  allocatedRoute={allocatedRoute}
-                  selectedStop={selectedStop}
-                  assignedDriver={assignedDriver}
-                  grievances={state.grievances}
-                  onSaveProfile={(patch) => {
-                    store.upsertStudentProfile(session.email, patch);
-                    pushToast({
-                      title: 'Profile updated',
-                      body: 'Your student profile details have been saved.',
-                      severity: 'info',
-                    });
-                  }}
-                  onSubmitGrievance={(input: {
-                    category: GrievanceCategory;
-                    priority: GrievancePriority;
-                    subject: string;
-                    description: string;
-                  }) => {
-                    const ticket = store.submitGrievance({
-                      submittedByEmail: session.email,
-                      submittedByName: currentUser?.name ?? session.name,
-                      submittedByRole: 'student',
-                      routeId: allocatedRoute?.id ?? null,
-                      busCode: allocatedBus?.code ?? null,
-                      ...input,
-                    });
-                    pushToast({
-                      title: `Grievance ${ticket.ticketNo} submitted`,
-                      body: 'Admin and Management have been notified.',
-                      severity: 'info',
-                    });
-                  }}
-                  onReplyGrievance={(grievanceId, text) => {
-                    store.addGrievanceComment(grievanceId, {
-                      authorName: currentUser?.name ?? session.name,
-                      authorRole: 'student',
-                      text,
-                    });
-                    pushToast({
-                      title: 'Reply sent',
-                      body: 'Your follow-up was added to the grievance.',
-                      severity: 'info',
-                    });
-                  }}
-                />
-              </div>
+            {/* SEPARATE GRIEVANCE TAB (WITH 4-STEP REDRESSAL PROCESS NEAR IT) & SEPARATE PROFILE TAB */}
+            {session && workspaceTab !== 'overview' && (
+              <StudentProfileAndGrievances
+                mode={workspaceTab === 'grievances' ? 'grievances' : 'profile'}
+                studentEmail={session.email}
+                studentName={allocation.studentName || session.name}
+                profile={currentUser}
+                allocatedBus={allocatedBus}
+                allocatedRoute={allocatedRoute}
+                selectedStop={selectedStop}
+                assignedDriver={assignedDriver}
+                grievances={state.grievances}
+                onSaveProfile={(patch) => {
+                  store.upsertStudentProfile(session.email, patch);
+                  pushToast({
+                    title: 'Profile updated',
+                    body: 'Your student profile details have been saved.',
+                    severity: 'info',
+                  });
+                }}
+                onSubmitGrievance={(input: {
+                  category: GrievanceCategory;
+                  priority: GrievancePriority;
+                  subject: string;
+                  description: string;
+                }) => {
+                  const ticket = store.submitGrievance({
+                    submittedByEmail: session.email,
+                    submittedByName: currentUser?.name ?? session.name,
+                    submittedByRole: 'student',
+                    routeId: allocatedRoute?.id ?? null,
+                    busCode: allocatedBus?.code ?? null,
+                    ...input,
+                  });
+                  pushToast({
+                    title: `Grievance ${ticket.ticketNo} submitted`,
+                    body: 'Logged in Step 1 — Transport Admin & Management notified.',
+                    severity: 'info',
+                  });
+                }}
+                onReplyGrievance={(grievanceId, text) => {
+                  store.addGrievanceComment(grievanceId, {
+                    authorName: currentUser?.name ?? session.name,
+                    authorRole: 'student',
+                    text,
+                  });
+                  pushToast({
+                    title: 'Reply sent',
+                    body: 'Your follow-up was added to the grievance.',
+                    severity: 'info',
+                  });
+                }}
+              />
             )}
           </div>
         </section>
 
-        {/* Mobile Bottom Navigation */}
+        {/* Mobile Bottom Navigation (Includes Dedicated Separate Grievance Tab!) */}
         <nav
           aria-label="Student portal navigation"
           className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/90 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
         >
-          <div className="grid h-[68px] grid-cols-4 px-2">
+          <div className="grid h-[68px] grid-cols-5 px-1.5">
             {(
               [
                 { id: 'status', label: 'Map', icon: MapIcon },
                 { id: 'stops', label: 'Stops', icon: Route },
                 {
-                  id: 'alerts',
-                  label: 'Alerts',
-                  icon: Bell,
-                  badge: alertBadgeCount,
+                  id: 'grievances',
+                  label: 'Grievance',
+                  icon: MessageSquare,
+                  badge: openGrievanceCount,
                 },
                 { id: 'share', label: 'Share', icon: Share2 },
+                { id: 'profile', label: 'Profile', icon: User },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive =
+                item.id === 'grievances'
+                  ? workspaceTab === 'grievances'
+                  : item.id === 'profile'
+                    ? workspaceTab === 'profile'
+                    : workspaceTab === 'overview' && activeTab === item.id;
               return (
                 <button
                   key={item.id}
